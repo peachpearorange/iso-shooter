@@ -1,7 +1,10 @@
 //! HUD drawn into a 480x270 RGBA image with a tiny pixel font.
 
+use crate::controls::{self, Touches, BUTTONS};
+use crate::game::{Game, WEAPONS};
 use crate::palette as pal;
 use crate::tuning::*;
+use glam::Vec2;
 
 pub struct Hud {
     pub pixels: Vec<u8>,
@@ -22,13 +25,38 @@ fn glyph(c: char) -> [u8; 5] {
         '9' => [7, 5, 7, 1, 7],
         'A' => [2, 5, 7, 5, 5],
         'B' => [6, 5, 6, 5, 6],
+        'C' => [3, 4, 4, 4, 3],
+        'D' => [6, 5, 5, 5, 6],
         'E' => [7, 4, 6, 4, 7],
+        'F' => [7, 4, 6, 4, 4],
+        'G' => [3, 4, 5, 5, 3],
+        'H' => [5, 5, 7, 5, 5],
+        'I' => [7, 2, 2, 2, 7],
+        'J' => [1, 1, 1, 5, 2],
+        'K' => [5, 5, 6, 5, 5],
         'L' => [4, 4, 4, 4, 7],
+        'M' => [5, 7, 7, 5, 5],
+        'N' => [6, 5, 5, 5, 5],
+        'O' => [2, 5, 5, 5, 2],
+        'P' => [6, 5, 6, 4, 4],
+        'Q' => [2, 5, 5, 6, 3],
         'R' => [6, 5, 6, 5, 5],
-        'S' => [7, 4, 7, 1, 7],
+        'S' => [3, 4, 2, 1, 6],
         'T' => [7, 2, 2, 2, 2],
+        'U' => [5, 5, 5, 5, 7],
+        'V' => [5, 5, 5, 5, 2],
+        'W' => [5, 5, 7, 7, 5],
+        'X' => [5, 5, 2, 5, 5],
+        'Y' => [5, 5, 2, 2, 2],
+        'Z' => [7, 1, 2, 4, 7],
+        '<' => [1, 2, 4, 2, 1],
+        '>' => [4, 2, 1, 2, 4],
         _ => [0; 5],
     }
+}
+
+fn text_width(s: &str) -> i32 {
+    s.len() as i32 * 4 - 1
 }
 
 impl Hud {
@@ -53,6 +81,14 @@ impl Hud {
         }
     }
 
+    fn circle(&mut self, c: Vec2, r: f32, col: [f32; 3]) {
+        let steps = (r * 7.0) as i32;
+        for k in 0..steps {
+            let p = c + Vec2::from_angle(k as f32 / steps as f32 * std::f32::consts::TAU) * r;
+            self.put(p.x as i32, p.y as i32, col);
+        }
+    }
+
     fn text(&mut self, x: i32, y: i32, s: &str, c: [f32; 3]) {
         for (k, ch) in s.chars().enumerate() {
             for (row, bits) in glyph(ch).iter().enumerate() {
@@ -65,15 +101,40 @@ impl Hud {
         }
     }
 
-    pub fn draw(&mut self, health: i32, bolts: u32) {
+    /// `wheel`: the highlighted slot while the weapon wheel is open.
+    pub fn draw(&mut self, game: &Game, wheel: Option<usize>, touches: &Touches) {
         self.pixels.fill(0);
+        let p = &game.player;
         for i in 0..PLAYER_MAX_HEALTH {
-            self.rect(4 + i * 9, 4, 7, 7, pal::HUD_HEALTH, i < health);
+            self.rect(4 + i * 9, 4, 7, 7, pal::HUD_HEALTH, i < p.health);
         }
-        self.text(4, 14, "BLASTER", pal::HUD_TEXT);
-        let n = bolts.to_string();
-        let x = LOW_W as i32 - 4 - n.len() as i32 * 4 + 1;
+        let ammo = p.ammo[p.weapon as usize].to_string();
+        self.text(4, 14, p.weapon.name(), pal::HUD_TEXT);
+        self.text(4 + text_width(p.weapon.name()) + 4, 14, &ammo, pal::HUD_TEXT);
+        let n = p.bolts.to_string();
+        let x = LOW_W as i32 - 4 - text_width(&n);
         self.text(x, 4, &n, pal::HUD_TEXT);
         self.rect(x - 8, 4, 5, 5, pal::BOLT, true);
+
+        if touches.seen {
+            for (_, label, at) in BUTTONS {
+                let s = BUTTON_SIZE as i32;
+                self.rect(at.x as i32, at.y as i32, s, s, pal::HUD_TEXT, false);
+                self.text(at.x as i32 + (s - text_width(label)) / 2, at.y as i32 + s / 2 - 2, label, pal::HUD_TEXT);
+            }
+            for (origin, knob) in touches.sticks() {
+                self.circle(origin, STICK_RADIUS, pal::HUD_TEXT);
+                self.circle(knob, 4.0, pal::HUD_TEXT);
+            }
+        }
+
+        if let Some(sel) = wheel {
+            for (i, w) in WEAPONS.iter().enumerate() {
+                let at = controls::wheel_slot_pos(i, WEAPONS.len());
+                let label = format!("{} {}", w.name(), p.ammo[i]);
+                let col = if i == sel { pal::BOLT } else { pal::HUD_TEXT };
+                self.text(at.x as i32 - text_width(&label) / 2, at.y as i32 - 2, &label, col);
+            }
+        }
     }
 }

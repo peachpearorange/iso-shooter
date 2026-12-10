@@ -27,18 +27,10 @@ pub enum EnemyKind {
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Spawn {
+    pub floor: usize,
     pub kind: EnemyKind,
     pub x: f32,
     pub z: f32,
-}
-
-#[derive(Deserialize, Clone, Debug)]
-pub struct Arena {
-    pub floor: usize,
-    /// Tile rectangle (x0, z0, x1, z1), end exclusive.
-    pub zone: (f32, f32, f32, f32),
-    pub doors: Vec<(i32, i32)>,
-    pub waves: Vec<Vec<Spawn>>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -47,7 +39,7 @@ pub struct LevelFile {
     pub player_start: Spot,
     pub checkpoints: Vec<Spot>,
     pub elevators: Vec<(Spot, Spot)>,
-    pub arenas: Vec<Arena>,
+    pub enemies: Vec<Spawn>,
 }
 
 pub struct Level {
@@ -76,9 +68,8 @@ fn parse_tile(c: char) -> Tile {
 }
 
 impl Level {
-    pub fn load(path: &str) -> Level {
-        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
-        let file: LevelFile = ron::from_str(&text).unwrap_or_else(|e| panic!("parsing {path}: {e}"));
+    pub fn parse(text: &str) -> Level {
+        let file: LevelFile = ron::from_str(text).unwrap_or_else(|e| panic!("parsing level: {e}"));
         let floors = file
             .floors
             .iter()
@@ -86,11 +77,12 @@ impl Level {
             .collect();
         let mut level = Level { file, floors, props: vec![], prop_tiles: Default::default() };
         level.props = crate::props::place(&level);
-        level.prop_tiles = level.props.iter().map(|p| (p.floor, p.x, p.z)).collect();
+        level.prop_tiles = level.props.iter().filter(|p| !p.breakable()).map(|p| (p.floor, p.x, p.z)).collect();
         level
     }
 
-    /// Walls and props block movement and shots.
+    /// Walls and fixed props block movement and shots (crates are tracked
+    /// by the game, since they break).
     pub fn solid(&self, floor: usize, x: i32, z: i32) -> bool {
         self.tile(floor, x, z) == Tile::Wall || self.prop_tiles.contains(&(floor, x, z))
     }

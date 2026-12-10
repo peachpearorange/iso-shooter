@@ -22,28 +22,34 @@ pub const AO_RADIUS: f32 = 0.5;
 pub const AO_STRENGTH: f32 = 0.25; // darkening of a fully occluded vertex, applied after the bands
 pub const WINDOW_SCALE: u32 = 3;
 pub const ANIM_FPS: f32 = 12.0;
+pub const STAR_DENSITY: f32 = 0.006; // fraction of space pixels that are stars
 
 // Station geometry
 pub const FLOOR_SPACING: f32 = 3.0;
 pub const WALL_HEIGHT: f32 = 1.5;
 pub const SLAB_THICKNESS: f32 = 0.3;
-pub const DOOR_HEIGHT: f32 = 1.2;
 pub const WALL_SUBDIV: usize = 4; // pieces per tile edge when sweeping wall profiles
 pub const WALL_RIB_SPACING: f32 = 3.0;
+pub const WALL_RIB_OUT: f32 = 0.1;
+pub const WINDOW_CHANCE: f32 = 0.35; // per bay that has space behind it
 
 // Props
 pub const PROP_CORNER_CHANCE: f32 = 0.6;
 pub const PROP_WALL_CHANCE: f32 = 0.12;
-pub const PROP_BARREL_SHARE: f32 = 0.35;
+pub const PROP_WEIGHTS: [f32; 5] = [0.4, 0.2, 0.12, 0.12, 0.16]; // crates, barrels, tank, terminal, machine
 pub const PROP_KEEP_OUT: f32 = 1.6; // from spawns, pads, doors
 pub const CRATE_SIZE: f32 = 0.8;
 pub const CRATE_SHRINK: f32 = 0.12; // each crate up the stack is this much smaller
-pub const CRATE_YAW_JITTER: f32 = 0.5; // radians
+pub const PROP_YAW_JITTER: f32 = 0.5; // radians
 pub const CRATE_MAX_STACK: u32 = 3;
 pub const CRATE_BOARDS: usize = 5; // pieces per crate side; the end ones are corner boards
 pub const BARREL_RADIUS: f32 = 0.2;
 pub const BARREL_SIDES: usize = 12;
 pub const BARREL_SPREAD: f32 = 0.2;
+pub const TANK_RADIUS: f32 = 0.3;
+pub const TERMINAL_HALF: f32 = 0.25;
+pub const MACHINE_HALF: f32 = 0.4;
+pub const MACHINE_PANELS: usize = 4;
 
 // Player
 pub const PLAYER_RADIUS: f32 = 0.3;
@@ -66,6 +72,18 @@ pub const WRENCH_ARC_DEG: f32 = 120.0;
 pub const WRENCH_DAMAGE: i32 = 2;
 pub const WRENCH_COOLDOWN: f32 = 0.35;
 pub const PROJECTILE_RADIUS: f32 = 0.2;
+pub const BOMB_INTERVAL: f32 = 0.7;
+pub const BOMB_RANGE: f32 = 8.0;
+pub const BOMB_SPEED: f32 = 9.0; // horizontal
+pub const BOMB_ARC: f32 = 1.5; // peak height of the lob
+pub const BOMB_RADIUS: f32 = 0.18;
+pub const BOMB_BLAST_RADIUS: f32 = 1.8;
+pub const BOMB_DAMAGE: i32 = 3;
+pub const EXPLOSION_SECS: f32 = 0.2;
+// per weapon: blaster, bomb glove
+pub const START_AMMO: [u32; 2] = [60, 5];
+pub const MAX_AMMO: [u32; 2] = [120, 10];
+pub const AMMO_PICKUP: [u32; 2] = [30, 3];
 pub const ENEMY_SHOT_RADIUS: f32 = 0.25;
 
 // Enemies
@@ -95,6 +113,14 @@ pub const BOLT_MAGNET_RADIUS: f32 = 2.5;
 pub const BOLT_MAGNET_SPEED: f32 = 9.0;
 pub const BOLT_COLLECT_RADIUS: f32 = 0.4;
 pub const BOLT_HEIGHT: f32 = 0.25;
+pub const BOLTS_PER_CRATE: u32 = 4;
+pub const CRATE_AMMO_CHANCE: f32 = 0.5; // otherwise bolts
+
+// Touch controls, in low-res pixels
+pub const STICK_RADIUS: f32 = 24.0; // the aim stick fires once the thumb reaches this
+pub const BOMB_TOUCH_RANGE: f32 = 5.0; // world units: where a bomb lands when aimed by stick
+pub const BUTTON_SIZE: f32 = 22.0;
+pub const WHEEL_RADIUS: f32 = 50.0;
 
 // Shadows
 pub const SHADOW_LIFT: f32 = 0.02;

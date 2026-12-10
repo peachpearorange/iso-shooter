@@ -3,15 +3,15 @@
 One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Scope
-- Built Milestone 1 only: no jump, bomb glove, weapon switching, ammo, crates or ramps yet (none are in the M1 list).
-- With no crates in M1 there is no ammo source, so the blaster has unlimited ammo and the HUD shows no ammo count.
-- Kept from the full doc because M1 enemies need them: 5-pip health, respawn at checkpoint, bolt drops with magnet, HUD (pips, weapon name, bolts).
+- Built: Milestone 1, plus (on request) breakable crates, the bomb glove with ammo, a weapon wheel, touch controls and an Android build.
+- Still not built from the full doc: jump, ramps.
+- No arenas (removed on request): enemies are placed in the level and act whenever you're on their floor and close enough. Nothing locks.
 
 ## Camera
 - Camera target is exactly the player's position (no lag); "smooth" comes from sub-texel offsetting only.
 - Fixed zoom: 20 low-res texels per world unit (1 tile = 1 unit).
 - Rotation tween is linear over 0.2 s; Q rotates one way, E the other.
-- WASD uses the camera's current yaw, including mid-tween.
+- Movement uses the camera's current yaw, including mid-tween.
 
 ## Rendering
 - Light direction is fixed in the world and does not rotate with the camera.
@@ -19,57 +19,83 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - AO is baked by casting 16 hemisphere rays per vertex against the mesh's own triangles (range 0.5) and only darkens by up to 25%.
 - AO is applied after the light bands as a faint multiplier, so it never pushes a surface into a darker band.
 - Character AO is baked per part (a part only occludes itself), not across the whole posed character.
-- Every face has a material: a palette colour plus a pattern (flat, paint, panel, metal, deck, wood) that the shader turns into texture from world position. No 2D textures are authored.
-- Patterns: paint = rare light/dark blotches; panel = paint + a seam every tile; metal = horizontal streaks; deck = 1x1 plates with seams, corner rivets and per-plate tone; wood = 0.2-wide planks with gaps, per-board tone and stretched grain.
+- Crates are baked against the static geometry around them, which is baked without them, so a broken crate leaves no dark patch.
+- Every face has a material: a palette colour plus a pattern that the shader turns into texture from world position. No 2D textures are authored.
+- Patterns: paint = rare light/dark blotches; panel = paint + a seam every tile; metal = horizontal streaks; deck = 1x1 plates with seams, corner rivets and per-plate tone; wood = 0.2-wide planks with gaps, per-board tone and stretched grain; screen = scanlines, unlit.
 - Pattern features are at least one low-res texel, and patterns are quantised into a few tones so they read as pixel art.
 - Characters, projectiles, pickups and pads stay flat (no pattern).
-- Lower floors: 35% darker and 50% greyer per floor of depth; projectiles, pickups and shadows are never tinted (they only exist on the current floor).
-- Only static geometry is drawn for lower floors; entities on other floors are not drawn.
+- Space (background and window panes) shows a starfield fixed to the screen, drawn in the upscale pass so it never crawls; 0.6% of space pixels are stars.
+- Lower floors: 35% darker and 50% greyer per floor of depth; only static geometry and crates are drawn there.
 - Palette values are treated as final display colours; lighting maths is done on them directly (no linear-space conversion).
-- The HUD is a separate 480x270 layer composited in the upscale pass, so it is not shifted by the sub-texel offset and doesn't jitter.
+- The HUD is a separate 480x270 layer composited in the upscale pass, so it is not shifted by the sub-texel offset.
 - Window opens at 1440x810 (3x); the remainder of any window size is letterboxed in black.
+- Per-draw data goes in an instance vertex buffer (not a storage buffer) so it works on mobile GPUs.
 - Backface culling is off.
 - The dev profile builds with opt-level 1, because unoptimised mesh generation took ~5 s at startup.
 
 ## Station
-- Floors are 3 units apart; walls are 1.5 high; floor slabs 0.3 thick.
+- Floors are 3 units apart; floor slabs are 0.3 thick.
+- The floor you're on has its walls cut at 1.5 high; floors below you have walls running up to the slab of the floor above, so the stack has no gap.
 - Tile chars in RON: `.` floor, `#` wall, `=` grate, space = void/shaft.
 - A grate is 3 bars per tile running along x, with gaps showing the floor below.
-- Walls are built by tracing the outline of the wall tiles and sweeping a cross-section profile along it: skirting, recessed panel, bevel, capping band.
-- A rib profile (standing proud, metal) replaces the panel at every corner and every 3 tiles along straight runs (aligned to world coordinates).
-- Props: crate stacks and barrel groups, placed by a seeded rule rather than by hand. Candidates are floor tiles touching a wall, 60% chance in corners and 12% along walls.
-- Props are never placed near drop edges or grates, under a shaft, within 1.6 of a spawn, pad or door, or where they would split a walkable area in two.
-- 35% of props are barrels (2-3 per tile, red or teal); the rest are crate stacks of 1-3, taller where more walls surround the tile, each crate smaller and twisted a little.
-- Crates are swept profiles too: frame bands top and bottom, recessed planks between, flush corner boards.
-- Props block movement and shots for their whole tile, so they act as cover. They are decorative, not the breakable crates from the full design.
-- Arena doors are tile coordinates in the level data: invisible and open until the arena starts, solid red blocks while locked.
-- Elevator and checkpoint pads are coloured squares baked into the floor mesh.
+- Walls are built by tracing the outline of the wall tiles and sweeping cross-section profiles along it.
+- Ribs (metal, standing 0.1 proud) go at every corner and every 3 tiles along straight runs, aligned to world coordinates.
+- Each bay between two ribs takes a style from a hash of where it starts: panel, overlapping plates, louvred vent, or panel with two pipes.
+- A bay facing into the station with space directly behind its one-tile wall becomes a window 35% of the time: sill, glass pane onto space, lintel.
+- Where two different profiles meet in a straight line, the bulkier one is the envelope and the step face is filled from the other out to it.
+- Elevator and checkpoint pads are coloured squares in the floor mesh.
+
+## Props
+- Placed by a seeded rule, not by hand: floor tiles touching a wall, 60% chance in corners, 12% along walls.
+- Never near drop edges or grates, under a shaft, within 1.6 of a spawn or pad, or where they would split a walkable area in two.
+- Kinds by weight: crate stacks 40%, barrel groups 20%, gas tanks 12%, terminals 12%, machinery 16%.
+- Crate stacks are 1-3 high, taller where more walls surround the tile; each crate is smaller and twisted a little.
+- All props are swept profiles: crates (frame bands, recessed planks, corner boards), barrels (hoops, recessed lid), tanks (foot ring, band, dome), terminals (plinth flaring to a desk, screen on top), machinery (louvred sides, corner posts).
+- Every prop blocks movement and shots for its whole tile.
+- Crates break all at once from one wrench hit or a blast within range; blaster shots don't break them.
+- A broken crate drops 4 bolts, or (50%) an ammo pickup for a random weapon.
 
 ## Player
-- Forward of every model is +z; facing follows the cursor projected onto the plane of the player's feet.
+- Forward of every model is +z; on desktop facing follows the cursor projected onto the plane of the player's feet.
 - Dash goes in the move direction (or facing if standing still) for 0.15 s at 16 u/s, invulnerable throughout, 0.6 s cooldown; no dash while falling.
 - Damage is 1 pip per hit with no invulnerability after being hit (only dash gives it).
 - Walking onto any void tile starts a fall; controls are locked only while airborne, and the player falls straight down.
 - The current floor is the one whose surface is at or below the player's feet.
 - Elevators are instant: stepping onto a pad moves you to the paired pad; you must step off before it works again.
-- Checkpoint is set by standing on a checkpoint pad; death or falling 10 units below the bottom floor respawns there at full health.
+- Checkpoint is set by standing on a checkpoint pad; death or falling 10 units below the bottom floor respawns there at full health. Killed enemies and broken crates stay that way.
 
 ## Weapons
-- Blaster: hold LMB, 1 shot every 0.12 s, 18 u/s, 14 unit range, 1 damage.
-- Wrench: RMB, hits once at swing start in a 120 degree arc out to 1.4 units, 2 damage, 0.35 s per swing.
+- Blaster: hold to fire, 1 shot every 0.12 s, 18 u/s, 14 unit range, 1 damage. Ammo starts 60, max 120, +30 per pickup.
+- Bomb glove: one bomb every 0.7 s, lobbed in an arc 1.5 high to the aim point (at most 8 away) at 9 u/s; it flies over walls and explodes on landing.
+- Explosion: radius 1.8, 3 damage to enemies, breaks crates, doesn't hurt the player; shown as a bright sphere growing over 0.2 s. Ammo starts 5, max 10, +3 per pickup.
+- Wrench: hits once at swing start in a 120 degree arc out to 1.4 units, 2 damage, 0.35 s per swing.
 - Projectile hits are tested on the floor plane (x, z) only, ignoring height.
+- Ammo pickups are collected on touch (no magnet); bolts magnet within 2.5 units.
+
+## Weapon wheel
+- Opens with Tab (held) on desktop or the WPN button on touch; the game is paused while it is open.
+- Weapons sit around the screen centre; the one in the direction of the pointer (mouse, or the newest touch) is highlighted.
+- Desktop: releasing Tab picks it. Touch: lifting a finger that touched down after the wheel opened picks it.
+- The wheel replaces the doc's 1/2 keys and mouse-wheel switching.
+
+## Touch controls
+- On-screen controls appear once the first touch arrives.
+- Left half: floating move stick (origin where the thumb lands); any displacement moves at full speed.
+- Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (24 low-res px) the weapon fires at its normal rate.
+- A stick-aimed bomb lands 5 units away in the aim direction.
+- Buttons: `<` and `>` rotate the camera (top centre); WPN, HIT (wrench), DASH on the right edge.
 
 ## Enemies
 - Perception: same floor and within 12 units; no line-of-sight test.
 - Enemies move straight at or away from the player (no pathfinding) and treat void tiles as walls; they don't push each other apart.
 - Charger: 4 HP, 4 u/s; inside 1.3 units it stops, winds up for 0.5 s (leans back, raises arms), hits if the player is within 1.6, then recovers for 0.6 s.
 - Drone: 3 HP, hovers 1.3 above the floor, keeps between 5 and 7 units away, fires a 5 u/s shot every 1.6 s.
-- Each enemy drops 3 bolts in a small ring; bolts never despawn, magnet within 2.5 units.
-
-## Arenas
-- An arena starts when the player's centre is inside its zone rectangle while standing (not falling).
-- Each wave spawns all at once as soon as the previous wave is dead.
-- Dying in an unfinished arena resets it: its enemies are removed and the doors open.
+- Each enemy drops 3 bolts in a small ring; bolts never despawn.
 
 ## Animation
 - All poses use one global 12 fps stepped clock; swing and wind-up progress are stepped the same way.
+
+## Android
+- Packaged with `cargo apk` (settings in `Cargo.toml`), arm64 only, min SDK 26, landscape.
+- The level is compiled into the binary so no asset loading is needed on the phone.
+- The GPU surface is rebuilt each time the app resumes.

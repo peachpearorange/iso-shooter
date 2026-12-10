@@ -6,13 +6,7 @@ struct Globals {
     tint: vec4<f32>,      // darken and desaturate per floor of depth
 };
 
-struct DrawData {
-    model: mat4x4<f32>,
-    params: vec4<f32>, // x: floors below current, y: unlit
-};
-
 @group(0) @binding(0) var<uniform> g: Globals;
-@group(0) @binding(1) var<storage, read> draws: array<DrawData>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -31,17 +25,22 @@ fn vs(
     @location(2) color: vec3<f32>,
     @location(3) ao: f32,
     @location(4) pattern: u32,
-    @builtin(instance_index) draw: u32,
+    // per draw: model matrix columns, then x = floors below current, y = unlit
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+    @location(9) params: vec4<f32>,
 ) -> VsOut {
-    let d = draws[draw];
-    let world = d.model * vec4<f32>(pos, 1.0);
+    let model = mat4x4<f32>(m0, m1, m2, m3);
+    let world = model * vec4<f32>(pos, 1.0);
     var o: VsOut;
     o.pos = g.view_proj * world;
-    o.normal = (d.model * vec4<f32>(normal, 0.0)).xyz;
+    o.normal = (model * vec4<f32>(normal, 0.0)).xyz;
     o.color = color;
     o.ao = ao;
     o.world = world.xyz;
-    o.params = d.params;
+    o.params = params;
     o.pattern = pattern;
     return o;
 }
@@ -74,6 +73,8 @@ const PANEL: u32 = 2u;
 const METAL: u32 = 3u;
 const DECK: u32 = 4u;
 const WOOD: u32 = 5u;
+const SCREEN: u32 = 6u;
+const SPACE: u32 = 7u;
 
 fn pattern(kind: u32, p: vec3<f32>, n: vec3<f32>) -> f32 {
     // face coordinates: (along, across) on the surface
@@ -110,15 +111,22 @@ fn pattern(kind: u32, p: vec3<f32>, n: vec3<f32>) -> f32 {
         if (fract(across / 0.2) < 0.25) {
             m *= 0.72; // gap between planks
         }
+    } else if (kind == SCREEN) {
+        if (fract(across / 0.1) < 0.5) {
+            m = 0.7; // scanlines
+        }
     }
     return m;
 }
 
 @fragment
 fn fs(i: VsOut) -> @location(0) vec4<f32> {
+    if (i.pattern == SPACE) {
+        return vec4<f32>(0.0); // alpha 0: the upscale pass draws the starfield here
+    }
     let n = normalize(i.normal);
     var c = i.color * pattern(i.pattern, i.world, n);
-    if (i.params.y < 0.5) {
+    if (i.params.y < 0.5 && i.pattern != SCREEN) {
         let ambient = g.light.z;
         let v = ambient + (1.0 - ambient) * max(dot(n, -g.light_dir.xyz), 0.0);
         var level = g.levels.x;

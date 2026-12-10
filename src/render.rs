@@ -103,7 +103,11 @@ impl Renderer {
             ..Default::default()
         }))
         .expect("adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .expect("device");
 
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
@@ -132,11 +136,11 @@ impl Renderer {
             })
         };
         let globals = uniform(128);
-        let blit_params = uniform(32);
+        let blit_params = uniform(64);
         let draws = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: MAX_DRAWS * std::mem::size_of::<DrawData>() as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let (lw, lh) = (LOW_W + 2 * MARGIN, LOW_H + 2 * MARGIN);
@@ -162,6 +166,11 @@ impl Renderer {
                     array_stride: std::mem::size_of::<crate::mesh::Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint32],
+                }), Some(wgpu::VertexBufferLayout {
+                    // one instance per draw: model matrix columns, then params
+                    array_stride: std::mem::size_of::<DrawData>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4],
                 })],
             },
             primitive: Default::default(),
@@ -184,7 +193,7 @@ impl Renderer {
         });
         let blit_pipe = fullscreen_pipeline(&device, include_str!("shaders/blit.wgsl"), format);
 
-        let scene_bg = bind_group(&device, &scene_pipe, &[globals.as_entire_binding(), draws.as_entire_binding()]);
+        let scene_bg = bind_group(&device, &scene_pipe, &[globals.as_entire_binding()]);
         let blit_bg = bind_group(
             &device,
             &blit_pipe,
@@ -249,7 +258,10 @@ impl Renderer {
         self.queue.write_buffer(&self.draws, 0, bytemuck::cast_slice(&data));
 
         let (origin, scale) = letterbox(self.config.width, self.config.height);
-        let bp = [origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, LOW_W as f32, LOW_H as f32];
+        let bp = [
+            origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, LOW_W as f32, LOW_H as f32,
+            pal::SPACE[0], pal::SPACE[1], pal::SPACE[2], 0.0, pal::STAR[0], pal::STAR[1], pal::STAR[2], STAR_DENSITY,
+        ];
         self.queue.write_buffer(&self.blit_params, 0, bytemuck::cast_slice(&bp));
 
         self.queue.write_texture(
@@ -260,13 +272,13 @@ impl Renderer {
         );
 
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let attach = |view, clear: [f32; 3]| {
+        let attach = |view, clear: [f32; 3], alpha: f64| {
             Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: 1.0 }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: alpha }),
                     store: wgpu::StoreOp::Store,
                 },
             })
@@ -274,7 +286,7 @@ impl Renderer {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[attach(&self.low_view, pal::SPACE)],
+                color_attachments: &[attach(&self.low_view, pal::SPACE, 0.0)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
@@ -287,6 +299,7 @@ impl Renderer {
             pass.set_pipeline(&self.scene_pipe);
             pass.set_bind_group(0, &self.scene_bg, &[]);
             pass.set_vertex_buffer(0, self.vbuf.slice(..));
+            pass.set_vertex_buffer(1, self.draws.slice(..));
             pass.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
             for (i, d) in draws.iter().take(data.len()).enumerate() {
                 let (m, i) = (d.mesh, i as u32);
@@ -297,7 +310,7 @@ impl Renderer {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[attach(&surface_view, [0.0; 3])],
+                color_attachments: &[attach(&surface_view, [0.0; 3], 1.0)],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,

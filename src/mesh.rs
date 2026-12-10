@@ -15,6 +15,8 @@ pub enum Pattern {
     Metal = 3,
     Deck = 4,
     Wood = 5,
+    Screen = 6, // glowing, ignores light
+    Space = 7,  // shows the starfield behind the station
 }
 
 /// A material: base colour plus the pattern that textures it.
@@ -152,7 +154,8 @@ impl MeshData {
     /// Sweep profiles along a closed contour on the plane y = `base`, with
     /// profile heights multiplied by `scale`. The contour runs counter-clockwise
     /// in the (x, z) plane, so each edge's outside is (dz, -dx). `pick(i)` chooses
-    /// the profile for edge i; profiles must match where edges meet at an angle.
+    /// the profile for edge i. Profiles must match where edges meet at an
+    /// angle, and must rise monotonically in y.
     pub fn loft<'a>(&mut self, contour: &[Vec2], base: f32, scale: f32, pick: impl Fn(usize) -> &'a Profile<'a>) {
         let n = contour.len();
         let normal = |i: usize| {
@@ -182,22 +185,26 @@ impl MeshData {
                 let c = [at(contour[i], m0, p), at(contour[j], m1, p), at(contour[j], m1, q), at(contour[i], m0, q)];
                 self.quad(c, fnorm, prof.looks[k]);
             }
-            // step faces where the next edge continues straight with another profile
+            // where the next edge continues straight with another profile, the
+            // bulkier one (more cross-section area outside the contour) is the
+            // envelope; fill the step from the other profile out to its reach
             let next = pick(j);
             if std::ptr::eq(prof, next) {
                 continue;
             }
+            let reach = |p: &Profile| p.pts.iter().map(|q| q.0).fold(f32::MIN, f32::max);
+            let area = |p: &Profile| p.pts.windows(2).map(|w| (w[0].0 + w[1].0) / 2.0 * (w[1].1 - w[0].1)).sum::<f32>();
             let d = (contour[j] - contour[i]).normalize();
             let d3 = Vec3::new(d.x, 0.0, d.y);
-            for k in 0..prof.pts.len() - 1 {
-                let (a0, a1, b0, b1) = (prof.pts[k], prof.pts[k + 1], next.pts[k], next.pts[k + 1]);
-                let grow = (b0.0 + b1.0) - (a0.0 + a1.0);
-                if grow.abs() < 1e-5 {
+            let (env, other, facing) = if area(next) >= area(prof) { (next, prof, -d3) } else { (prof, next, d3) };
+            let r = reach(env);
+            for w in other.pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                if b.1 <= a.1 || (a.0 >= r && b.0 >= r) {
                     continue;
                 }
-                let c = [at(contour[j], m1, a0), at(contour[j], m1, b0), at(contour[j], m1, b1), at(contour[j], m1, a1)];
-                let look = if grow > 0.0 { next.looks[k] } else { prof.looks[k] };
-                self.quad(c, if grow > 0.0 { -d3 } else { d3 }, look);
+                let c = [at(contour[j], m1, a), at(contour[j], m1, b), at(contour[j], m1, (r, b.1)), at(contour[j], m1, (r, a.1))];
+                self.quad(c, facing, env.looks[0]);
             }
         }
     }
@@ -221,14 +228,19 @@ impl MeshData {
         }
     }
 
+    pub fn triangles(&self) -> Vec<[Vec3; 3]> {
+        self.indices.chunks(3).map(|t| [0, 1, 2].map(|k| Vec3::from(self.verts[t[k] as usize].pos))).collect()
+    }
+
     /// Bake ambient occlusion: the fraction of short hemisphere rays from
-    /// each vertex that hit any triangle of this mesh.
-    pub fn bake_ao(mut self) -> MeshData {
-        let tris: Vec<[Vec3; 3]> = self
-            .indices
-            .chunks(3)
-            .map(|t| [0, 1, 2].map(|k| Vec3::from(self.verts[t[k] as usize].pos)))
-            .collect();
+    /// each vertex that hit this mesh or the `extra` triangles.
+    pub fn bake_ao(self) -> MeshData {
+        self.bake_ao_with(&[])
+    }
+
+    pub fn bake_ao_with(mut self, extra: &[[Vec3; 3]]) -> MeshData {
+        let mut tris = self.triangles();
+        tris.extend_from_slice(extra);
         let cell = |p: Vec3| (p / AO_RADIUS).floor().as_ivec3();
         let mut grid: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
         for (ti, t) in tris.iter().enumerate() {

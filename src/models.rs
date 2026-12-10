@@ -54,14 +54,21 @@ pub struct Part {
 pub type Rig = Vec<Part>;
 
 pub struct Models {
-    pub floors: Vec<MeshId>,
-    pub door: MeshId,
+    /// Per floor: walls cut at WALL_HEIGHT (the floor you're on) and full
+    /// height up to the floor above (floors below you).
+    pub floors_cut: Vec<MeshId>,
+    pub floors_full: Vec<MeshId>,
+    /// One mesh per breakable prop, indexed like `level.props`.
+    pub crates: Vec<Option<MeshId>>,
     pub player: Rig,
     pub charger: Rig,
     pub drone: Rig,
     pub player_shot: MeshId,
     pub enemy_shot: MeshId,
     pub bolt: MeshId,
+    pub ammo: [MeshId; 2],
+    pub bomb: MeshId,
+    pub explosion: MeshId,
     pub shadow: MeshId,
 }
 
@@ -73,8 +80,22 @@ pub const ARM_L: usize = 4;
 pub const ARM_R: usize = 5;
 
 pub fn build(level: &Level, store: &mut MeshStore) -> Models {
-    let floors = (0..level.floors.len()).map(|f| store.add(floor_mesh(level, f))).collect();
-    let door = store.build(|m| m.cuboid(Vec3::ZERO, Vec3::new(1.0, DOOR_HEIGHT, 1.0), Look(pal::DOOR, Pattern::Metal)));
+    let full: Vec<MeshData> = (0..level.floors.len()).map(|f| floor_mesh(level, f, FLOOR_SPACING - SLAB_THICKNESS)).collect();
+    // crates are separate so they can disappear; they are shaded by the
+    // static geometry around them, which is baked without them
+    let crates = level
+        .props
+        .iter()
+        .map(|p| {
+            p.breakable().then(|| {
+                let mut m = MeshData::default();
+                props::build(&mut m, p, floor_y(p.floor));
+                store.add(m.bake_ao_with(&full[p.floor].triangles()))
+            })
+        })
+        .collect();
+    let floors_cut = (0..level.floors.len()).map(|f| store.add(floor_mesh(level, f, WALL_HEIGHT).bake_ao())).collect();
+    let floors_full = full.into_iter().map(|m| store.add(m.bake_ao())).collect();
     let mut part = |parent, offset, f: &dyn Fn(&mut MeshData)| Part { mesh: store.build(f), parent, offset };
 
     // Player: forward is +z, right is -x.
@@ -127,39 +148,105 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
     ];
 
     Models {
-        floors,
-        door,
+        floors_cut,
+        floors_full,
+        crates,
         player,
         charger,
         drone,
         player_shot: store.build(|m| m.sphere(Vec3::ZERO, PROJECTILE_RADIUS, 3, 6, pal::PLAYER_SHOT)),
         enemy_shot: store.build(|m| m.sphere(Vec3::ZERO, ENEMY_SHOT_RADIUS, 3, 6, pal::ENEMY_SHOT)),
         bolt: store.build(|m| m.cylinder(Vec3::new(0.0, -0.05, 0.0), 0.14, 0.1, 6, pal::BOLT)),
+        ammo: [pal::PLAYER_SHOT, pal::BOMB].map(|c| store.build(|m| m.block(Vec3::ZERO, Vec3::new(0.3, 0.22, 0.22), c))),
+        bomb: store.build(|m| m.sphere(Vec3::ZERO, BOMB_RADIUS, 3, 6, pal::BOMB)),
+        explosion: store.build(|m| m.sphere(Vec3::ZERO, 1.0, 4, 8, pal::EXPLOSION)),
         shadow: store.build(|m| m.disc(1.0, 10, pal::SHADOW)),
     }
 }
 
 const TRIM: Look = Look(pal::WALL_TRIM, Pattern::Metal);
 const PANEL: Look = Look(pal::WALL, Pattern::Panel);
+const PLATE: Look = Look(pal::WALL_PLATE, Pattern::Metal);
 const RIB: Look = Look(pal::METAL, Pattern::Metal);
+const PIPE: Look = Look(pal::PIPE, Pattern::Metal);
+const GLASS: Look = Look(pal::SPACE, Pattern::Space);
 
-/// Wall cross-section (out, y), floor level at y = 0: a skirting board, a
-/// recessed painted panel, a bevel up to a capping band.
-static WALL_PANEL: Profile = Profile {
-    pts: &[
-        (0.0, -SLAB_THICKNESS), (0.0, 0.0), (0.05, 0.0), (0.05, 0.16), (-0.03, 0.16),
-        (-0.03, 1.22), (0.04, 1.3), (0.04, WALL_HEIGHT), (0.0, WALL_HEIGHT),
-    ],
-    looks: &[TRIM, TRIM, TRIM, TRIM, PANEL, TRIM, TRIM, TRIM],
-};
-/// Structural rib: same heights, standing proud of the panel.
-static WALL_RIB: Profile = Profile {
-    pts: &[
-        (0.0, -SLAB_THICKNESS), (0.0, 0.0), (0.1, 0.0), (0.1, 0.16), (0.08, 0.16),
-        (0.08, 1.22), (0.1, 1.3), (0.1, WALL_HEIGHT), (0.0, WALL_HEIGHT),
-    ],
-    looks: &[TRIM, RIB, RIB, RIB, RIB, RIB, RIB, RIB],
-};
+/// Wall styles for the bays between ribs.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Bay {
+    Panel,
+    Plated,
+    Vent,
+    Pipes,
+    Window,
+}
+/// Cross-section points and one look per segment.
+type Section = (Vec<(f32, f32)>, Vec<Look>);
+
+const BAYS: [Bay; 4] = [Bay::Panel, Bay::Plated, Bay::Vent, Bay::Pipes];
+
+/// A bay's cross-section (out, y) up to WALL_HEIGHT, floor level at y = 0,
+/// with one look per segment. Every bay stays within WALL_RIB_OUT.
+fn bay_section(bay: Bay) -> Section {
+    let s = SLAB_THICKNESS;
+    let h = WALL_HEIGHT;
+    let skirting = vec![(0.0, -s), (0.0, 0.0), (0.05, 0.0), (0.05, 0.16)];
+    let (mut pts, mut looks) = (skirting, vec![TRIM, TRIM, TRIM]);
+    let mut add = |p: &[(f32, f32)], l: Look| {
+        for &q in p {
+            pts.push(q);
+            looks.push(l);
+        }
+    };
+    match bay {
+        Bay::Panel => {
+            add(&[(-0.03, 0.16), (-0.03, 1.22)], PANEL);
+            add(&[(0.04, 1.3), (0.04, h)], TRIM);
+        }
+        Bay::Plated => {
+            // overlapping plates, each leaning back from a lip at its bottom
+            add(&[(0.0, 0.16), (0.05, 0.16), (0.0, 0.6), (0.05, 0.6), (0.0, 1.05), (0.05, 1.05), (0.0, h)], PLATE);
+        }
+        Bay::Vent => {
+            add(&[(-0.05, 0.16), (-0.05, 0.4)], PANEL);
+            for k in 0..5 {
+                let y = 0.4 + k as f32 * 0.14;
+                add(&[(0.02, y + 0.14), (-0.05, y + 0.14)], RIB); // louvre face, then its top
+            }
+            add(&[(-0.05, 1.22)], PANEL);
+            add(&[(0.04, 1.3), (0.04, h)], TRIM);
+        }
+        Bay::Pipes => {
+            add(&[(-0.03, 0.16), (-0.03, 0.8)], PANEL);
+            for c in [0.9, 1.12] {
+                // half a pipe, bottom to top, standing out from the panel
+                let r = 0.08;
+                add(&(0..=6).map(|k| {
+                    let a = (k as f32 / 6.0 - 0.5) * std::f32::consts::PI;
+                    (-0.03 + r * a.cos(), c + r * a.sin())
+                }).collect::<Vec<_>>(), PIPE);
+            }
+            add(&[(-0.03, 1.22)], PANEL);
+            add(&[(0.04, 1.3), (0.04, h)], TRIM);
+        }
+        Bay::Window => {
+            add(&[(0.06, 0.34), (0.06, 0.4), (-0.08, 0.4)], TRIM); // sill
+            add(&[(-0.08, 1.2)], GLASS);
+            add(&[(0.04, 1.2), (0.04, h)], TRIM); // lintel
+        }
+    }
+    (pts, looks)
+}
+
+/// Extend a cross-section that ends at WALL_HEIGHT up to `top`, then back
+/// to the contour so the wall-top quads close it.
+fn to_top(mut pts: Vec<(f32, f32)>, mut looks: Vec<Look>, top: f32) -> Section {
+    let (o, _) = *pts.last().unwrap();
+    let l = *looks.last().unwrap();
+    pts.extend([(o, top), (0.0, top)]);
+    looks.extend([l, TRIM]);
+    (pts, looks)
+}
 
 /// Closed outlines of the wall region (counter-clockwise, outside on the
 /// right), with every tile edge split into WALL_SUBDIV pieces.
@@ -205,8 +292,66 @@ fn wall_loops(level: &Level, f: usize) -> Vec<Vec<Vec2>> {
     loops
 }
 
-/// Static geometry for one floor, in world space.
-fn floor_mesh(level: &Level, f: usize) -> MeshData {
+/// Sweep the walls of one floor. Ribs stand at every corner and every
+/// WALL_RIB_SPACING along straight runs; each bay between two ribs takes a
+/// style from a hash of where it starts. A bay facing into the station with
+/// space directly behind it may become a window.
+fn walls(m: &mut MeshData, level: &Level, f: usize, top: f32) {
+    let rib = to_top(vec![(WALL_RIB_OUT, -SLAB_THICKNESS), (WALL_RIB_OUT, WALL_HEIGHT)], vec![RIB], top);
+    let rib = Profile { pts: &rib.0, looks: &rib.1 };
+    let styles: Vec<(Bay, Section)> = BAYS
+        .iter()
+        .chain([&Bay::Window])
+        .map(|&b| {
+            let (p, l) = bay_section(b);
+            (b, to_top(p, l, top))
+        })
+        .collect();
+    let bay_profiles: Vec<(Bay, Profile)> = styles.iter().map(|(b, (p, l))| (*b, Profile { pts: p, looks: l })).collect();
+    let profile_of = |b: Bay| &bay_profiles.iter().find(|(x, _)| *x == b).unwrap().1;
+
+    let walkable = |p: Vec2| matches!(level.tile_at(f, p), Tile::Floor | Tile::Grate);
+    for contour in wall_loops(level, f) {
+        let n = contour.len();
+        let dir = |i: usize| (contour[(i + 1) % n] - contour[i]).normalize();
+        let out = |i: usize| Vec2::new(dir(i).y, -dir(i).x);
+        let turns = |i: usize| dir((i + n - 1) % n).dot(dir(i)) < 0.99;
+        let mid = |i: usize| (contour[i] + contour[(i + 1) % n]) / 2.0;
+        let is_rib = |i: usize| {
+            let along = if dir(i).x.abs() > 0.5 { mid(i).x } else { mid(i).y };
+            turns(i) || turns((i + 1) % n) || along.rem_euclid(WALL_RIB_SPACING) < 1.0 / WALL_SUBDIV as f32
+        };
+        // window-capable: floor in front, a one-tile wall, then void
+        let looks_out = |i: usize| walkable(mid(i) + out(i) * 0.5) && level.tile_at(f, mid(i) - out(i) * 1.5) == Tile::Void;
+        // walk each bay (run between ribs), starting just after some rib
+        let Some(first) = (0..n).find(|&i| is_rib(i)) else { continue };
+        let mut style: Vec<Option<Bay>> = vec![None; n];
+        let mut i = (first + 1) % n;
+        while i != first {
+            if is_rib(i) {
+                i = (i + 1) % n;
+                continue;
+            }
+            let run: Vec<usize> = std::iter::successors(Some(i), |&k| Some((k + 1) % n)).take_while(|&k| !is_rib(k)).collect();
+            let start = contour[run[0]];
+            let (sx, sz) = (start.x.round() as i32, start.y.round() as i32);
+            let window = run.iter().all(|&k| looks_out(k)) && props::hash(f, sx, sz, 80) < WINDOW_CHANCE;
+            let bay = if window { Bay::Window } else { BAYS[(props::hash(f, sx, sz, 81) * BAYS.len() as f32) as usize % BAYS.len()] };
+            for &k in &run {
+                style[k] = Some(bay);
+            }
+            i = (run[run.len() - 1] + 1) % n;
+        }
+        // keep only the points where the direction or the profile changes
+        let keep: Vec<usize> = (0..n).filter(|&i| turns(i) || style[i] != style[(i + n - 1) % n]).collect();
+        let points: Vec<Vec2> = keep.iter().map(|&i| contour[i]).collect();
+        let profiles: Vec<&Profile> = keep.iter().map(|&i| style[i].map_or(&rib, |b| profile_of(b))).collect();
+        m.loft(&points, floor_y(f), 1.0, |i| profiles[i]);
+    }
+}
+
+/// Static geometry for one floor, in world space, walls ending at `top`.
+fn floor_mesh(level: &Level, f: usize, top: f32) -> MeshData {
     let mut m = MeshData::default();
     let y = floor_y(f);
     for (z, row) in level.floors[f].iter().enumerate() {
@@ -222,7 +367,7 @@ fn floor_mesh(level: &Level, f: usize) -> MeshData {
                     m.quad(top, Vec3::Y, Look(pal::FLOOR, Pattern::Deck));
                 }
                 Tile::Wall => {
-                    let h = x0 + Vec3::Y * WALL_HEIGHT;
+                    let h = x0 + Vec3::Y * top;
                     m.quad([h, h + Vec3::Z, h + Vec3::new(1.0, 0.0, 1.0), h + Vec3::X], Vec3::Y, TRIM);
                 }
                 Tile::Grate => {
@@ -236,23 +381,7 @@ fn floor_mesh(level: &Level, f: usize) -> MeshData {
             }
         }
     }
-    for contour in wall_loops(level, f) {
-        // ribs at corners (both sides of a corner must match) and at a
-        // fixed world spacing along straight runs
-        let n = contour.len();
-        let dir = |i: usize| (contour[(i + 1) % n] - contour[i]).normalize();
-        let turns = |i: usize| dir((i + n - 1) % n).dot(dir(i)) < 0.99;
-        let rib = |i: usize| {
-            let mid = (contour[i] + contour[(i + 1) % n]) / 2.0;
-            let along = if dir(i).x.abs() > 0.5 { mid.x } else { mid.y };
-            turns(i) || turns((i + 1) % n) || along.rem_euclid(WALL_RIB_SPACING) < 1.0 / WALL_SUBDIV as f32
-        };
-        // keep only the points where the direction or the profile changes
-        let keep: Vec<usize> = (0..n).filter(|&i| turns(i) || rib(i) != rib((i + n - 1) % n)).collect();
-        let points: Vec<Vec2> = keep.iter().map(|&i| contour[i]).collect();
-        let profiles: Vec<&Profile> = keep.iter().map(|&i| if rib(i) { &WALL_RIB } else { &WALL_PANEL }).collect();
-        m.loft(&points, y, 1.0, |i| profiles[i]);
-    }
+    walls(&mut m, level, f, top);
     let pad = |m: &mut MeshData, s: &crate::level::Spot, c| {
         m.block(Vec3::new(s.x, y + 0.04, s.z), Vec3::new(0.9, 0.08, 0.9), c)
     };
@@ -264,10 +393,10 @@ fn floor_mesh(level: &Level, f: usize) -> MeshData {
     for s in level.file.checkpoints.iter().filter(|s| s.floor == f) {
         pad(&mut m, s, pal::CHECKPOINT);
     }
-    for p in level.props.iter().filter(|p| p.floor == f) {
+    for p in level.props.iter().filter(|p| p.floor == f && !p.breakable()) {
         props::build(&mut m, p, y);
     }
-    m.bake_ao()
+    m
 }
 
 /// Pose state for a character, sampled at the stepped animation time.

@@ -1,0 +1,228 @@
+//! Window, input (keyboard + mouse, or touch) and the frame loop.
+
+use crate::controls::{self, Button, Touches};
+use crate::game::{self, Game, WEAPONS};
+use crate::tuning::*;
+use crate::{camera, hud, level, models, render};
+use glam::{Vec2, Vec3Swizzles};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+struct App {
+    game: Game,
+    camera: camera::Camera,
+    hud: hud::Hud,
+    store: models::MeshStore,
+    models: models::Models,
+    window: Option<Arc<Window>>,
+    renderer: Option<render::Renderer>,
+    last: Instant,
+    keys: HashSet<KeyCode>,
+    pressed: HashSet<KeyCode>, // since the last frame
+    lmb: bool,
+    rmb_pressed: bool,
+    cursor: Vec2, // window pixels
+    touches: Touches,
+    buttons: Vec<Button>, // touch buttons pressed since the last frame
+    /// Weapon wheel: open while Some; the game is paused. Holds the
+    /// highlighted slot. Opened by touch, it closes when a touch that
+    /// started after it opened is released.
+    wheel: Option<usize>,
+    wheel_by_touch: bool,
+    wheel_armed: bool,
+}
+
+pub fn run(event_loop: EventLoop<()>) {
+    let level = level::Level::parse(include_str!("../assets/station.ron"));
+    let mut store = models::MeshStore::default();
+    let models = models::build(&level, &mut store);
+    let game = Game::new(level);
+    let mut app = App {
+        camera: camera::Camera::new(game.player.pos),
+        game,
+        hud: hud::Hud::new(),
+        store,
+        models,
+        window: None,
+        renderer: None,
+        last: Instant::now(),
+        keys: HashSet::new(),
+        pressed: HashSet::new(),
+        lmb: false,
+        rmb_pressed: false,
+        cursor: Vec2::ZERO,
+        touches: Touches::default(),
+        buttons: vec![],
+        wheel: None,
+        wheel_by_touch: false,
+        wheel_armed: false,
+    };
+    event_loop.run_app(&mut app).expect("run");
+}
+
+impl App {
+    /// Window pixels to low-res (480x270) pixels.
+    fn to_low(&self, p: Vec2) -> Vec2 {
+        let size = self.window.as_ref().map_or((1, 1), |w| (w.inner_size().width, w.inner_size().height));
+        let (origin, scale) = render::letterbox(size.0, size.1);
+        (p - origin) / scale
+    }
+
+    fn close_wheel(&mut self) {
+        if let Some(i) = self.wheel.take() {
+            self.game.select(WEAPONS[i]);
+        }
+    }
+
+    fn frame(&mut self) {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f32().min(1.0 / 20.0);
+        self.last = now;
+        let pressed = std::mem::take(&mut self.pressed);
+        let buttons = std::mem::take(&mut self.buttons);
+        let rmb = std::mem::replace(&mut self.rmb_pressed, false);
+        let tapped = |b| buttons.contains(&b);
+
+        // weapon wheel: Tab held on desktop, the WPN button on touch
+        if (pressed.contains(&KeyCode::Tab) || tapped(Button::Weapons)) && self.wheel.is_none() {
+            self.wheel = Some(self.game.player.weapon as usize);
+            self.wheel_by_touch = tapped(Button::Weapons);
+        }
+        if self.wheel.is_some() {
+            let pointer = if self.wheel_by_touch { self.touches.latest() } else { Some(self.to_low(self.cursor)) };
+            if let Some(p) = pointer {
+                self.wheel = Some(controls::wheel_slot(p, WEAPONS.len()));
+            }
+            if !self.wheel_by_touch && !self.keys.contains(&KeyCode::Tab) {
+                self.close_wheel();
+            }
+        } else {
+            if pressed.contains(&KeyCode::KeyQ) || tapped(Button::RotateLeft) {
+                self.camera.rotate(-1.0);
+            }
+            if pressed.contains(&KeyCode::KeyE) || tapped(Button::RotateRight) {
+                self.camera.rotate(1.0);
+            }
+            let (right, up) = self.camera.ground_axes();
+            let screen_to_ground = |v: Vec2| right * v.x - up * v.y; // screen y points down
+            let input = if self.touches.seen {
+                let (aim, at_edge) = self.touches.aim();
+                let aim = screen_to_ground(aim);
+                let pos = self.game.player.pos;
+                game::Input {
+                    dir: screen_to_ground(self.touches.walk()),
+                    aim,
+                    target: pos + glam::Vec3::new(aim.x, 0.0, aim.y) * BOMB_TOUCH_RANGE,
+                    fire: at_edge,
+                    wrench: tapped(Button::Wrench),
+                    dash: tapped(Button::Dash),
+                }
+            } else {
+                let axis = |neg, pos| (self.keys.contains(&pos) as i32 - self.keys.contains(&neg) as i32) as f32;
+                let keys = Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyW, KeyCode::KeyS));
+                let target = self.camera.pick(self.to_low(self.cursor), self.game.player.pos.y);
+                game::Input {
+                    dir: screen_to_ground(keys.normalize_or_zero()),
+                    aim: (target - self.game.player.pos).xz(),
+                    target,
+                    fire: self.lmb,
+                    wrench: rmb,
+                    dash: pressed.contains(&KeyCode::ShiftLeft) || pressed.contains(&KeyCode::ShiftRight),
+                }
+            };
+            self.game.update(dt, &input);
+            self.camera.update(dt, self.game.player.pos);
+        }
+
+        self.hud.draw(&self.game, self.wheel, &self.touches);
+        let draws = self.game.draws(&self.models);
+        if let Some(r) = &mut self.renderer {
+            r.render(&self.camera.frame(), &draws, &self.hud.pixels);
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        let window = self.window.get_or_insert_with(|| {
+            let attrs = Window::default_attributes()
+                .with_title("iso-shooter")
+                .with_inner_size(winit::dpi::PhysicalSize::new(LOW_W * WINDOW_SCALE, LOW_H * WINDOW_SCALE));
+            Arc::new(el.create_window(attrs).expect("window"))
+        });
+        // the surface is lost while suspended (Android), so rebuild it here
+        self.renderer = Some(render::Renderer::new(window.clone(), &self.store));
+        self.last = Instant::now();
+        window.request_redraw();
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.renderer = None;
+        self.touches.clear();
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let Some(r) = &mut self.renderer {
+                    r.resize(s.width, s.height);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(k) = event.physical_key {
+                    match event.state {
+                        ElementState::Pressed if !event.repeat => {
+                            self.keys.insert(k);
+                            self.pressed.insert(k);
+                        }
+                        ElementState::Released => {
+                            self.keys.remove(&k);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => self.cursor = Vec2::new(position.x as f32, position.y as f32),
+            WindowEvent::MouseInput { state, button, .. } => {
+                let down = state == ElementState::Pressed;
+                match button {
+                    MouseButton::Left => self.lmb = down,
+                    MouseButton::Right if down => self.rmb_pressed = true,
+                    _ => {}
+                }
+            }
+            WindowEvent::Touch(t) => {
+                let p = self.to_low(Vec2::new(t.location.x as f32, t.location.y as f32));
+                match t.phase {
+                    TouchPhase::Started => {
+                        if let Some(b) = self.touches.start(t.id, p) {
+                            self.buttons.push(b);
+                        }
+                        self.wheel_armed |= self.wheel.is_some() && self.wheel_by_touch;
+                    }
+                    TouchPhase::Moved => self.touches.moved(t.id, p),
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.touches.end(t.id);
+                        if std::mem::take(&mut self.wheel_armed) {
+                            self.close_wheel();
+                        }
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                self.frame();
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+}
