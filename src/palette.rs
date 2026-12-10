@@ -1,0 +1,26 @@
+//! The fixed palette. Every colour in the game comes from here.
+
+const fn rgb(hex: u32) -> [f32; 3] {
+    [((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0]
+}
+
+pub const SPACE: [f32; 3] = rgb(0x1a1c3a);
+pub const OUTLINE: [f32; 3] = rgb(0x14101e);
+pub const SHADOW: [f32; 3] = rgb(0x2a2340);
+pub const FLOOR: [f32; 3] = rgb(0x8fa3c4);
+pub const WALL: [f32; 3] = rgb(0x5b6ee1);
+pub const GRATE: [f32; 3] = rgb(0xc9d4e6);
+pub const DOOR: [f32; 3] = rgb(0xff5a3c);
+pub const ELEVATOR: [f32; 3] = rgb(0x3ee08f);
+pub const CHECKPOINT: [f32; 3] = rgb(0x40c8ff);
+pub const PLAYER_BODY: [f32; 3] = rgb(0xff9b26);
+pub const PLAYER_SKIN: [f32; 3] = rgb(0xffd48a);
+pub const METAL: [f32; 3] = rgb(0x9aa0b8);
+pub const CHARGER: [f32; 3] = rgb(0xd83a8f);
+pub const DRONE: [f32; 3] = rgb(0x9b4dff);
+pub const EYE: [f32; 3] = rgb(0xfff25c);
+pub const PLAYER_SHOT: [f32; 3] = rgb(0x6dfffb);
+pub const ENEMY_SHOT: [f32; 3] = rgb(0xff3b3b);
+pub const BOLT: [f32; 3] = rgb(0xffe14d);
+pub const HUD_HEALTH: [f32; 3] = rgb(0xff4d6d);
+pub const HUD_TEXT: [f32; 3] = rgb(0xffffff);

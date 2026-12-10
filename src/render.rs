@@ -1,0 +1,352 @@
+//! wgpu renderer: scene at low res -> outlines at low res -> whole-number
+//! upscale with sub-texel offset and the HUD on top.
+
+use crate::camera::Frame;
+use crate::game::Draw;
+use crate::models::MeshStore;
+use crate::palette as pal;
+use crate::tuning::*;
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+use winit::window::Window;
+
+const MAX_DRAWS: u64 = 4096;
+const COLOR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const DEPTH_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct DrawData {
+    model: [[f32; 4]; 4],
+    params: [f32; 4],
+}
+
+pub struct Renderer {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    to_linear: bool,
+    vbuf: wgpu::Buffer,
+    ibuf: wgpu::Buffer,
+    globals: wgpu::Buffer,
+    draws: wgpu::Buffer,
+    blit_params: wgpu::Buffer,
+    hud_tex: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    normal_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+    low_view: wgpu::TextureView,
+    scene_pipe: wgpu::RenderPipeline,
+    outline_pipe: wgpu::RenderPipeline,
+    blit_pipe: wgpu::RenderPipeline,
+    scene_bg: wgpu::BindGroup,
+    outline_bg: wgpu::BindGroup,
+    blit_bg: wgpu::BindGroup,
+}
+
+fn low_texture(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+fn fullscreen_pipeline(device: &wgpu::Device, src: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(src.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn bind_group(device: &wgpu::Device, pipe: &wgpu::RenderPipeline, res: &[wgpu::BindingResource]) -> wgpu::BindGroup {
+    let entries: Vec<_> = res
+        .iter()
+        .enumerate()
+        .map(|(i, r)| wgpu::BindGroupEntry { binding: i as u32, resource: r.clone() })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(0), entries: &entries })
+}
+
+/// Top-left of the upscaled image in window pixels, and the whole-number scale.
+pub fn letterbox(w: u32, h: u32) -> (glam::Vec2, f32) {
+    let scale = (w / LOW_W).min(h / LOW_H).max(1);
+    let origin = glam::IVec2::new((w as i32 - (LOW_W * scale) as i32) / 2, (h as i32 - (LOW_H * scale) as i32) / 2);
+    (origin.as_vec2(), scale as f32)
+}
+
+impl Renderer {
+    pub fn new(window: Arc<Window>, meshes: &MeshStore) -> Renderer {
+        let instance = wgpu::Instance::default();
+        let surface = instance.create_surface(window.clone()).expect("surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .expect("adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps.formats.iter().copied().find(|f| !f.has_srgb_suffix()).unwrap_or(caps.formats[0]);
+        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).expect("config");
+        config.format = format;
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        surface.configure(&device, &config);
+
+        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&meshes.verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&meshes.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let uniform = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let globals = uniform(128);
+        let blit_params = uniform(32);
+        let draws = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: MAX_DRAWS * std::mem::size_of::<DrawData>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let outline_params = [
+            CAMERA_NEAR,
+            CAMERA_FAR,
+            OUTLINE_DEPTH_THRESHOLD,
+            OUTLINE_NORMAL_THRESHOLD,
+            pal::OUTLINE[0],
+            pal::OUTLINE[1],
+            pal::OUTLINE[2],
+            1.0,
+        ];
+        let outline_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&outline_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let (lw, lh) = (LOW_W + 2 * MARGIN, LOW_H + 2 * MARGIN);
+        let target = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let view = |t: wgpu::Texture| t.create_view(&Default::default());
+        let color_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
+        let normal_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
+        let depth_view = view(low_texture(&device, lw, lh, DEPTH_FMT, target));
+        let low_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
+        let hud_tex = low_texture(&device, LOW_W, LOW_H, COLOR_FMT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let hud_view = hud_tex.create_view(&Default::default());
+
+        let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/scene.wgsl").into()),
+        });
+        let scene_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &scene_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<crate::mesh::Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32],
+                })],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FMT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(COLOR_FMT.into()), Some(COLOR_FMT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let outline_pipe = fullscreen_pipeline(&device, include_str!("shaders/outline.wgsl"), COLOR_FMT);
+        let blit_pipe = fullscreen_pipeline(&device, include_str!("shaders/blit.wgsl"), format);
+
+        let scene_bg = bind_group(&device, &scene_pipe, &[globals.as_entire_binding(), draws.as_entire_binding()]);
+        let outline_bg = bind_group(
+            &device,
+            &outline_pipe,
+            &[
+                wgpu::BindingResource::TextureView(&color_view),
+                wgpu::BindingResource::TextureView(&normal_view),
+                wgpu::BindingResource::TextureView(&depth_view),
+                outline_buf.as_entire_binding(),
+            ],
+        );
+        let blit_bg = bind_group(
+            &device,
+            &blit_pipe,
+            &[
+                wgpu::BindingResource::TextureView(&low_view),
+                wgpu::BindingResource::TextureView(&hud_view),
+                blit_params.as_entire_binding(),
+            ],
+        );
+
+        Renderer {
+            surface,
+            device,
+            queue,
+            config,
+            to_linear: format.has_srgb_suffix(),
+            vbuf,
+            ibuf,
+            globals,
+            draws,
+            blit_params,
+            hud_tex,
+            color_view,
+            normal_view,
+            depth_view,
+            low_view,
+            scene_pipe,
+            outline_pipe,
+            blit_pipe,
+            scene_bg,
+            outline_bg,
+            blit_bg,
+        }
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if w > 0 && h > 0 {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    pub fn render(&mut self, frame: &Frame, draws: &[Draw], hud: &[u8]) {
+        let surface_tex = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+        };
+
+        let l = glam::Vec3::from(LIGHT_DIR).normalize();
+        let mut g = frame.view_proj.to_cols_array().to_vec();
+        g.extend([l.x, l.y, l.z, 0.0]);
+        g.extend([BAND_THRESHOLDS[0], BAND_THRESHOLDS[1], AMBIENT, 0.0]);
+        g.extend([BAND_LEVELS[0], BAND_LEVELS[1], BAND_LEVELS[2], 0.0]);
+        g.extend([LOWER_FLOOR_DARKEN, LOWER_FLOOR_DESATURATE, 0.0, 0.0]);
+        self.queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&g));
+
+        let data: Vec<DrawData> = draws
+            .iter()
+            .take(MAX_DRAWS as usize)
+            .map(|d| DrawData { model: d.model.to_cols_array_2d(), params: [d.depth, d.unlit as u32 as f32, 0.0, 0.0] })
+            .collect();
+        self.queue.write_buffer(&self.draws, 0, bytemuck::cast_slice(&data));
+
+        let (origin, scale) = letterbox(self.config.width, self.config.height);
+        let bp = [origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, LOW_W as f32, LOW_H as f32];
+        self.queue.write_buffer(&self.blit_params, 0, bytemuck::cast_slice(&bp));
+
+        self.queue.write_texture(
+            self.hud_tex.as_image_copy(),
+            hud,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(LOW_W * 4), rows_per_image: None },
+            wgpu::Extent3d { width: LOW_W, height: LOW_H, depth_or_array_layers: 1 },
+        );
+
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let attach = |view, clear: [f32; 3]| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })
+        };
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[attach(&self.color_view, pal::SPACE), attach(&self.normal_view, [0.5, 1.0, 0.5])],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.scene_pipe);
+            pass.set_bind_group(0, &self.scene_bg, &[]);
+            pass.set_vertex_buffer(0, self.vbuf.slice(..));
+            pass.set_index_buffer(self.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            for (i, d) in draws.iter().take(data.len()).enumerate() {
+                let (m, i) = (d.mesh, i as u32);
+                pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i..i + 1);
+            }
+        }
+        let fullscreen = |enc: &mut wgpu::CommandEncoder, view, pipe, bg| {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[attach(view, [0.0; 3])],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, bg, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        fullscreen(&mut enc, &self.low_view, &self.outline_pipe, &self.outline_bg);
+        let surface_view = surface_tex.texture.create_view(&Default::default());
+        fullscreen(&mut enc, &surface_view, &self.blit_pipe, &self.blit_bg);
+        self.queue.submit([enc.finish()]);
+        self.queue.present(surface_tex);
+    }
+}
