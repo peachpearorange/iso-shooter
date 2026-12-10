@@ -1,5 +1,5 @@
-//! wgpu renderer: scene at low res -> outlines at low res -> whole-number
-//! upscale with sub-texel offset and the HUD on top.
+//! wgpu renderer: scene at low res -> whole-number upscale with sub-texel
+//! offset and the HUD on top.
 
 use crate::camera::Frame;
 use crate::game::Draw;
@@ -33,15 +33,11 @@ pub struct Renderer {
     draws: wgpu::Buffer,
     blit_params: wgpu::Buffer,
     hud_tex: wgpu::Texture,
-    color_view: wgpu::TextureView,
-    normal_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     low_view: wgpu::TextureView,
     scene_pipe: wgpu::RenderPipeline,
-    outline_pipe: wgpu::RenderPipeline,
     blit_pipe: wgpu::RenderPipeline,
     scene_bg: wgpu::BindGroup,
-    outline_bg: wgpu::BindGroup,
     blit_bg: wgpu::BindGroup,
 }
 
@@ -143,28 +139,10 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let outline_params = [
-            CAMERA_NEAR,
-            CAMERA_FAR,
-            OUTLINE_DEPTH_THRESHOLD,
-            OUTLINE_NORMAL_THRESHOLD,
-            pal::OUTLINE[0],
-            pal::OUTLINE[1],
-            pal::OUTLINE[2],
-            1.0,
-        ];
-        let outline_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&outline_params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
         let (lw, lh) = (LOW_W + 2 * MARGIN, LOW_H + 2 * MARGIN);
         let target = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         let view = |t: wgpu::Texture| t.create_view(&Default::default());
-        let color_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
-        let normal_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
-        let depth_view = view(low_texture(&device, lw, lh, DEPTH_FMT, target));
+        let depth_view = view(low_texture(&device, lw, lh, DEPTH_FMT, wgpu::TextureUsages::RENDER_ATTACHMENT));
         let low_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
         let hud_tex = low_texture(&device, LOW_W, LOW_H, COLOR_FMT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let hud_view = hud_tex.create_view(&Default::default());
@@ -183,7 +161,7 @@ impl Renderer {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<crate::mesh::Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32, 4 => Uint32],
                 })],
             },
             primitive: Default::default(),
@@ -199,25 +177,14 @@ impl Renderer {
                 module: &scene_module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(COLOR_FMT.into()), Some(COLOR_FMT.into())],
+                targets: &[Some(COLOR_FMT.into())],
             }),
             multiview_mask: None,
             cache: None,
         });
-        let outline_pipe = fullscreen_pipeline(&device, include_str!("shaders/outline.wgsl"), COLOR_FMT);
         let blit_pipe = fullscreen_pipeline(&device, include_str!("shaders/blit.wgsl"), format);
 
         let scene_bg = bind_group(&device, &scene_pipe, &[globals.as_entire_binding(), draws.as_entire_binding()]);
-        let outline_bg = bind_group(
-            &device,
-            &outline_pipe,
-            &[
-                wgpu::BindingResource::TextureView(&color_view),
-                wgpu::BindingResource::TextureView(&normal_view),
-                wgpu::BindingResource::TextureView(&depth_view),
-                outline_buf.as_entire_binding(),
-            ],
-        );
         let blit_bg = bind_group(
             &device,
             &blit_pipe,
@@ -240,15 +207,11 @@ impl Renderer {
             draws,
             blit_params,
             hud_tex,
-            color_view,
-            normal_view,
             depth_view,
             low_view,
             scene_pipe,
-            outline_pipe,
             blit_pipe,
             scene_bg,
-            outline_bg,
             blit_bg,
         }
     }
@@ -311,7 +274,7 @@ impl Renderer {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[attach(&self.color_view, pal::SPACE), attach(&self.normal_view, [0.5, 1.0, 0.5])],
+                color_attachments: &[attach(&self.low_view, pal::SPACE)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
@@ -330,22 +293,20 @@ impl Renderer {
                 pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i..i + 1);
             }
         }
-        let fullscreen = |enc: &mut wgpu::CommandEncoder, view, pipe, bg| {
+        let surface_view = surface_tex.texture.create_view(&Default::default());
+        {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[attach(view, [0.0; 3])],
+                color_attachments: &[attach(&surface_view, [0.0; 3])],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(pipe);
-            pass.set_bind_group(0, bg, &[]);
+            pass.set_pipeline(&self.blit_pipe);
+            pass.set_bind_group(0, &self.blit_bg, &[]);
             pass.draw(0..3, 0..1);
-        };
-        fullscreen(&mut enc, &self.low_view, &self.outline_pipe, &self.outline_bg);
-        let surface_view = surface_tex.texture.create_view(&Default::default());
-        fullscreen(&mut enc, &surface_view, &self.blit_pipe, &self.blit_bg);
+        }
         self.queue.submit([enc.finish()]);
         self.queue.present(surface_tex);
     }

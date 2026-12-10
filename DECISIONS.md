@@ -15,22 +15,33 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Rendering
 - Light direction is fixed in the world and does not rotate with the camera.
-- AO multiplies the light before banding, so AO only shows when it pushes a surface into a darker band (keeps everything in 3 hard bands).
-- AO is baked by casting 16 hemisphere rays per vertex against the boxes of the mesh's other primitives (range 0.8, strength 0.6).
+- No outlines (removed on request; overrides pipeline step 6 and "outlined" in step 9).
+- AO is baked by casting 16 hemisphere rays per vertex against the mesh's own triangles (range 0.5) and only darkens by up to 25%.
+- AO is applied after the light bands as a faint multiplier, so it never pushes a surface into a darker band.
 - Character AO is baked per part (a part only occludes itself), not across the whole posed character.
-- Outlines: a texel is outlined if a neighbour is farther by > 0.25 units (nearer side only, keeps lines 1 texel) or if its right/down neighbour's normal differs (dot < 0.8).
-- One outline colour for everything (palette OUTLINE), including lower floors.
+- Every face has a material: a palette colour plus a pattern (flat, paint, panel, metal, deck, wood) that the shader turns into texture from world position. No 2D textures are authored.
+- Patterns: paint = rare light/dark blotches; panel = paint + a seam every tile; metal = horizontal streaks; deck = 1x1 plates with seams, corner rivets and per-plate tone; wood = 0.2-wide planks with gaps, per-board tone and stretched grain.
+- Pattern features are at least one low-res texel, and patterns are quantised into a few tones so they read as pixel art.
+- Characters, projectiles, pickups and pads stay flat (no pattern).
 - Lower floors: 35% darker and 50% greyer per floor of depth; projectiles, pickups and shadows are never tinted (they only exist on the current floor).
 - Only static geometry is drawn for lower floors; entities on other floors are not drawn.
 - Palette values are treated as final display colours; lighting maths is done on them directly (no linear-space conversion).
 - The HUD is a separate 480x270 layer composited in the upscale pass, so it is not shifted by the sub-texel offset and doesn't jitter.
 - Window opens at 1440x810 (3x); the remainder of any window size is letterboxed in black.
 - Backface culling is off.
+- The dev profile builds with opt-level 1, because unoptimised mesh generation took ~5 s at startup.
 
 ## Station
 - Floors are 3 units apart; walls are 1.5 high; floor slabs 0.3 thick.
 - Tile chars in RON: `.` floor, `#` wall, `=` grate, space = void/shaft.
 - A grate is 3 bars per tile running along x, with gaps showing the floor below.
+- Walls are built by tracing the outline of the wall tiles and sweeping a cross-section profile along it: skirting, recessed panel, bevel, capping band.
+- A rib profile (standing proud, metal) replaces the panel at every corner and every 3 tiles along straight runs (aligned to world coordinates).
+- Props: crate stacks and barrel groups, placed by a seeded rule rather than by hand. Candidates are floor tiles touching a wall, 60% chance in corners and 12% along walls.
+- Props are never placed near drop edges or grates, under a shaft, within 1.6 of a spawn, pad or door, or where they would split a walkable area in two.
+- 35% of props are barrels (2-3 per tile, red or teal); the rest are crate stacks of 1-3, taller where more walls surround the tile, each crate smaller and twisted a little.
+- Crates are swept profiles too: frame bands top and bottom, recessed planks between, flush corner boards.
+- Props block movement and shots for their whole tile, so they act as cover. They are decorative, not the breakable crates from the full design.
 - Arena doors are tile coordinates in the level data: invisible and open until the arena starts, solid red blocks while locked.
 - Elevator and checkpoint pads are coloured squares baked into the floor mesh.
 

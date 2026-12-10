@@ -17,11 +17,9 @@ pub const BAND_THRESHOLDS: [f32; 2] = [0.55, 0.85]; // light below [0] -> band 0
 pub const BAND_LEVELS: [f32; 3] = [0.55, 0.78, 1.0];
 pub const LOWER_FLOOR_DARKEN: f32 = 0.35; // per floor of depth
 pub const LOWER_FLOOR_DESATURATE: f32 = 0.5; // per floor of depth
-pub const OUTLINE_DEPTH_THRESHOLD: f32 = 0.25; // world units
-pub const OUTLINE_NORMAL_THRESHOLD: f32 = 0.8; // dot product below this is an edge
 pub const AO_RAYS: usize = 16;
-pub const AO_RADIUS: f32 = 0.8;
-pub const AO_STRENGTH: f32 = 0.6;
+pub const AO_RADIUS: f32 = 0.5;
+pub const AO_STRENGTH: f32 = 0.25; // darkening of a fully occluded vertex, applied after the bands
 pub const WINDOW_SCALE: u32 = 3;
 pub const ANIM_FPS: f32 = 12.0;
 
@@ -30,6 +28,22 @@ pub const FLOOR_SPACING: f32 = 3.0;
 pub const WALL_HEIGHT: f32 = 1.5;
 pub const SLAB_THICKNESS: f32 = 0.3;
 pub const DOOR_HEIGHT: f32 = 1.2;
+pub const WALL_SUBDIV: usize = 4; // pieces per tile edge when sweeping wall profiles
+pub const WALL_RIB_SPACING: f32 = 3.0;
+
+// Props
+pub const PROP_CORNER_CHANCE: f32 = 0.6;
+pub const PROP_WALL_CHANCE: f32 = 0.12;
+pub const PROP_BARREL_SHARE: f32 = 0.35;
+pub const PROP_KEEP_OUT: f32 = 1.6; // from spawns, pads, doors
+pub const CRATE_SIZE: f32 = 0.8;
+pub const CRATE_SHRINK: f32 = 0.12; // each crate up the stack is this much smaller
+pub const CRATE_YAW_JITTER: f32 = 0.5; // radians
+pub const CRATE_MAX_STACK: u32 = 3;
+pub const CRATE_BOARDS: usize = 5; // pieces per crate side; the end ones are corner boards
+pub const BARREL_RADIUS: f32 = 0.2;
+pub const BARREL_SIDES: usize = 12;
+pub const BARREL_SPREAD: f32 = 0.2;
 
 // Player
 pub const PLAYER_RADIUS: f32 = 0.3;

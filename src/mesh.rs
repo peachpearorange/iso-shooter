@@ -1,7 +1,25 @@
-//! Mesh building from primitives, with per-vertex AO baked at build time.
+//! Mesh building with per-face materials and per-vertex AO baked at build
+//! time by casting rays against the mesh's own triangles.
 
 use crate::tuning::*;
-use glam::Vec3;
+use glam::{Vec2, Vec3};
+use std::collections::HashMap;
+
+/// Surface pattern the shader derives from world position; see scene.wgsl.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Pattern {
+    Flat = 0,
+    Paint = 1,
+    Panel = 2,
+    Metal = 3,
+    Deck = 4,
+    Wood = 5,
+}
+
+/// A material: base colour plus the pattern that textures it.
+#[derive(Clone, Copy, Debug)]
+pub struct Look(pub [f32; 3], pub Pattern);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable, Debug)]
@@ -10,40 +28,39 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub color: [f32; 3],
     pub ao: f32,
+    pub pattern: u32,
 }
 
 #[derive(Default)]
 pub struct MeshData {
     pub verts: Vec<Vertex>,
     pub indices: Vec<u32>,
-    /// Owning primitive of each vertex; its own box never occludes it.
-    prim: Vec<u32>,
-    /// One occluder box per primitive.
-    boxes: Vec<(Vec3, Vec3)>,
+}
+
+/// A cross-section swept along a contour: points (out, y) from bottom to
+/// top, where `out` is how far the surface sits outside the contour, and
+/// one look per segment between consecutive points. Profiles swept along the
+/// same contour must have the same number of points.
+pub struct Profile<'a> {
+    pub pts: &'a [(f32, f32)],
+    pub looks: &'a [Look],
 }
 
 impl MeshData {
-    fn begin(&mut self, lo: Vec3, hi: Vec3) -> u32 {
-        self.boxes.push((lo, hi));
-        (self.boxes.len() - 1) as u32
-    }
-
-    fn vert(&mut self, prim: u32, p: Vec3, n: Vec3, c: [f32; 3]) -> u32 {
-        self.verts.push(Vertex { pos: p.into(), normal: n.into(), color: c, ao: 1.0 });
-        self.prim.push(prim);
+    fn vert(&mut self, p: Vec3, n: Vec3, look: Look) -> u32 {
+        self.verts.push(Vertex { pos: p.into(), normal: n.into(), color: look.0, ao: 1.0, pattern: look.1 as u32 });
         (self.verts.len() - 1) as u32
     }
 
-    /// Quad with corners in counter-clockwise order seen from the front.
-    fn quad(&mut self, prim: u32, c: [Vec3; 4], n: Vec3, color: [f32; 3]) {
-        let i: Vec<u32> = c.iter().map(|&p| self.vert(prim, p, n, color)).collect();
+    /// Quad from four corners in order around its edge.
+    pub fn quad(&mut self, c: [Vec3; 4], n: Vec3, look: Look) {
+        let i: Vec<u32> = c.iter().map(|&p| self.vert(p, n, look)).collect();
         self.indices.extend([i[0], i[1], i[2], i[0], i[2], i[3]]);
     }
 
-    /// Axis-aligned box; `faces` masks which of the six faces are emitted
+    /// Axis-aligned box; `faces` masks which faces are emitted
     /// (order: -x, +x, -y, +y, -z, +z).
-    pub fn cuboid_faces(&mut self, lo: Vec3, hi: Vec3, color: [f32; 3], faces: [bool; 6]) {
-        let p = self.begin(lo, hi);
+    pub fn cuboid_faces(&mut self, lo: Vec3, hi: Vec3, look: Look, faces: [bool; 6]) {
         let v = |x: bool, y: bool, z: bool| {
             Vec3::new(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z })
         };
@@ -58,23 +75,23 @@ impl MeshData {
         ];
         for (i, (c, n)) in sides.into_iter().enumerate() {
             if faces[i] {
-                self.quad(p, c, n, color);
+                self.quad(c, n, look);
             }
         }
     }
 
-    pub fn cuboid(&mut self, lo: Vec3, hi: Vec3, color: [f32; 3]) {
-        self.cuboid_faces(lo, hi, color, [true; 6]);
+    pub fn cuboid(&mut self, lo: Vec3, hi: Vec3, look: Look) {
+        self.cuboid_faces(lo, hi, look, [true; 6]);
     }
 
     /// Box centred on `c` with full size `s`.
     pub fn block(&mut self, c: Vec3, s: Vec3, color: [f32; 3]) {
-        self.cuboid(c - s / 2.0, c + s / 2.0, color);
+        self.cuboid(c - s / 2.0, c + s / 2.0, Look(color, Pattern::Flat));
     }
 
     /// Upright cylinder standing on `base`.
     pub fn cylinder(&mut self, base: Vec3, r: f32, h: f32, segs: u32, color: [f32; 3]) {
-        let p = self.begin(base - Vec3::new(r, 0.0, r), base + Vec3::new(r, h, r));
+        let look = Look(color, Pattern::Flat);
         let ring = |i: u32| {
             let a = i as f32 / segs as f32 * std::f32::consts::TAU;
             Vec3::new(a.cos(), 0.0, -a.sin())
@@ -82,100 +99,205 @@ impl MeshData {
         let top = base + Vec3::Y * h;
         for i in 0..segs {
             let (d0, d1) = (ring(i), ring(i + 1));
-            let a = self.vert(p, base + d0 * r, d0, color);
-            let b = self.vert(p, base + d1 * r, d1, color);
-            let c = self.vert(p, top + d1 * r, d1, color);
-            let d = self.vert(p, top + d0 * r, d0, color);
+            let a = self.vert(base + d0 * r, d0, look);
+            let b = self.vert(base + d1 * r, d1, look);
+            let c = self.vert(top + d1 * r, d1, look);
+            let d = self.vert(top + d0 * r, d0, look);
             self.indices.extend([a, b, c, a, c, d]);
-            let ct = self.vert(p, top, Vec3::Y, color);
-            let t0 = self.vert(p, top + d0 * r, Vec3::Y, color);
-            let t1 = self.vert(p, top + d1 * r, Vec3::Y, color);
-            self.indices.extend([ct, t0, t1]);
-            let cb = self.vert(p, base, Vec3::NEG_Y, color);
-            let b0 = self.vert(p, base + d0 * r, Vec3::NEG_Y, color);
-            let b1 = self.vert(p, base + d1 * r, Vec3::NEG_Y, color);
-            self.indices.extend([cb, b1, b0]);
+            for (y, n) in [(top, Vec3::Y), (base, Vec3::NEG_Y)] {
+                let c = self.vert(y, n, look);
+                let e0 = self.vert(y + d0 * r, n, look);
+                let e1 = self.vert(y + d1 * r, n, look);
+                self.indices.extend([c, e0, e1]);
+            }
         }
     }
 
     /// Low-poly UV sphere.
     pub fn sphere(&mut self, c: Vec3, r: f32, rings: u32, segs: u32, color: [f32; 3]) {
-        let p = self.begin(c - Vec3::splat(r), c + Vec3::splat(r));
+        let look = Look(color, Pattern::Flat);
         let start = self.verts.len() as u32;
         for i in 0..=rings {
             let phi = i as f32 / rings as f32 * std::f32::consts::PI;
             for j in 0..=segs {
                 let th = j as f32 / segs as f32 * std::f32::consts::TAU;
                 let n = Vec3::new(phi.sin() * th.cos(), phi.cos(), -phi.sin() * th.sin());
-                self.vert(p, c + n * r, n, color);
+                self.vert(c + n * r, n, look);
             }
         }
         let w = segs + 1;
         for i in 0..rings {
             for j in 0..segs {
                 let a = start + i * w + j;
-                let (b, cc, d) = (a + w, a + w + 1, a + 1);
-                self.indices.extend([a, b, cc, a, cc, d]);
+                self.indices.extend([a, a + w, a + w + 1, a, a + w + 1, a + 1]);
             }
         }
     }
 
     /// Flat disc facing up, centred on the origin.
     pub fn disc(&mut self, r: f32, segs: u32, color: [f32; 3]) {
-        let p = self.begin(Vec3::new(-r, 0.0, -r), Vec3::new(r, 0.0, r));
-        let c = self.vert(p, Vec3::ZERO, Vec3::Y, color);
+        let look = Look(color, Pattern::Flat);
+        let c = self.vert(Vec3::ZERO, Vec3::Y, look);
         let ring: Vec<u32> = (0..segs)
             .map(|i| {
                 let a = i as f32 / segs as f32 * std::f32::consts::TAU;
-                self.vert(p, Vec3::new(a.cos() * r, 0.0, a.sin() * r), Vec3::Y, color)
+                self.vert(Vec3::new(a.cos() * r, 0.0, a.sin() * r), Vec3::Y, look)
             })
             .collect();
-        for i in 0..segs as usize {
+        for i in 0..ring.len() {
             self.indices.extend([c, ring[i], ring[(i + 1) % ring.len()]]);
         }
     }
 
-    /// Bake ambient occlusion into every vertex by casting rays against the
-    /// other primitives' boxes.
-    pub fn bake_ao(mut self) -> MeshData {
-        let dirs = hemisphere_dirs(AO_RAYS);
-        for (i, v) in self.verts.iter_mut().enumerate() {
-            let n = Vec3::from(v.normal);
-            let o = Vec3::from(v.pos) + n * 0.01;
-            let (t1, t2) = n.any_orthonormal_pair();
-            let own = self.prim[i] as usize;
-            let near: Vec<&(Vec3, Vec3)> = self
-                .boxes
-                .iter()
-                .enumerate()
-                .filter(|&(j, b)| j != own && box_dist(o, b) < AO_RADIUS)
-                .map(|(_, b)| b)
-                .collect();
-            if near.is_empty() {
+    /// Sweep profiles along a closed contour on the plane y = `base`, with
+    /// profile heights multiplied by `scale`. The contour runs counter-clockwise
+    /// in the (x, z) plane, so each edge's outside is (dz, -dx). `pick(i)` chooses
+    /// the profile for edge i; profiles must match where edges meet at an angle.
+    pub fn loft<'a>(&mut self, contour: &[Vec2], base: f32, scale: f32, pick: impl Fn(usize) -> &'a Profile<'a>) {
+        let n = contour.len();
+        let normal = |i: usize| {
+            let d = (contour[(i + 1) % n] - contour[i]).normalize();
+            Vec2::new(d.y, -d.x)
+        };
+        // offset direction at vertex i, scaled so a unit `out` stays a unit
+        // distance from both adjacent edges (mitre)
+        let mitre = |i: usize| {
+            let (a, b) = (normal((i + n - 1) % n), normal(i));
+            (a + b) / (1.0 + a.dot(b))
+        };
+        let at = |c: Vec2, off: Vec2, (out, y): (f32, f32)| {
+            let p = c + off * out;
+            Vec3::new(p.x, base + y * scale, p.y)
+        };
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let prof = pick(i);
+            let (m0, m1, en) = (mitre(i), mitre(j), normal(i));
+            for k in 0..prof.pts.len() - 1 {
+                let (p, q) = (prof.pts[k], prof.pts[k + 1]);
+                let fnorm = (Vec3::new(en.x, 0.0, en.y) * (q.1 - p.1) * scale - Vec3::Y * (q.0 - p.0)).normalize_or_zero();
+                if fnorm == Vec3::ZERO {
+                    continue;
+                }
+                let c = [at(contour[i], m0, p), at(contour[j], m1, p), at(contour[j], m1, q), at(contour[i], m0, q)];
+                self.quad(c, fnorm, prof.looks[k]);
+            }
+            // step faces where the next edge continues straight with another profile
+            let next = pick(j);
+            if std::ptr::eq(prof, next) {
                 continue;
             }
+            let d = (contour[j] - contour[i]).normalize();
+            let d3 = Vec3::new(d.x, 0.0, d.y);
+            for k in 0..prof.pts.len() - 1 {
+                let (a0, a1, b0, b1) = (prof.pts[k], prof.pts[k + 1], next.pts[k], next.pts[k + 1]);
+                let grow = (b0.0 + b1.0) - (a0.0 + a1.0);
+                if grow.abs() < 1e-5 {
+                    continue;
+                }
+                let c = [at(contour[j], m1, a0), at(contour[j], m1, b0), at(contour[j], m1, b1), at(contour[j], m1, a1)];
+                let look = if grow > 0.0 { next.looks[k] } else { prof.looks[k] };
+                self.quad(c, if grow > 0.0 { -d3 } else { d3 }, look);
+            }
+        }
+    }
+
+    /// Fill a convex contour at height y, inset by the mitred `out`.
+    pub fn cap(&mut self, contour: &[Vec2], y: f32, out: f32, look: Look) {
+        let n = contour.len();
+        let normal = |i: usize| {
+            let d = (contour[(i + 1) % n] - contour[i]).normalize();
+            Vec2::new(d.y, -d.x)
+        };
+        let pts: Vec<u32> = (0..n)
+            .map(|i| {
+                let (a, b) = (normal((i + n - 1) % n), normal(i));
+                let p = contour[i] + (a + b) / (1.0 + a.dot(b)) * out;
+                self.vert(Vec3::new(p.x, y, p.y), Vec3::Y, look)
+            })
+            .collect();
+        for i in 1..n - 1 {
+            self.indices.extend([pts[0], pts[i], pts[i + 1]]);
+        }
+    }
+
+    /// Bake ambient occlusion: the fraction of short hemisphere rays from
+    /// each vertex that hit any triangle of this mesh.
+    pub fn bake_ao(mut self) -> MeshData {
+        let tris: Vec<[Vec3; 3]> = self
+            .indices
+            .chunks(3)
+            .map(|t| [0, 1, 2].map(|k| Vec3::from(self.verts[t[k] as usize].pos)))
+            .collect();
+        let cell = |p: Vec3| (p / AO_RADIUS).floor().as_ivec3();
+        let mut grid: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
+        for (ti, t) in tris.iter().enumerate() {
+            let (lo, hi) = (cell(t[0].min(t[1]).min(t[2])), cell(t[0].max(t[1]).max(t[2])));
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        grid.entry(glam::IVec3::new(x, y, z)).or_default().push(ti as u32);
+                    }
+                }
+            }
+        }
+        let dirs = hemisphere_dirs(AO_RAYS);
+        let bounds: Vec<(Vec3, Vec3)> = tris.iter().map(|t| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))).collect();
+        let mut near: Vec<u32> = vec![];
+        // vertices of neighbouring faces repeat; bake each (position, normal) once
+        let mut done: HashMap<[i32; 6], f32> = HashMap::new();
+        for v in &mut self.verts {
+            let key = [v.pos[0], v.pos[1], v.pos[2], v.normal[0], v.normal[1], v.normal[2]].map(|c| (c * 1000.0).round() as i32);
+            if let Some(&ao) = done.get(&key) {
+                v.ao = ao;
+                continue;
+            }
+            let n = Vec3::from(v.normal);
+            let o = Vec3::from(v.pos) + n * 1e-3;
+            let (lo, hi) = (cell(o - AO_RADIUS), cell(o + AO_RADIUS));
+            near.clear();
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    for z in lo.z..=hi.z {
+                        let cands = grid.get(&glam::IVec3::new(x, y, z)).into_iter().flatten();
+                        near.extend(cands.filter(|&&ti| {
+                            let (a, b) = bounds[ti as usize];
+                            (o - o.clamp(a, b)).length() <= AO_RADIUS
+                        }));
+                    }
+                }
+            }
+            near.sort_unstable();
+            near.dedup();
+            let (t1, t2) = n.any_orthonormal_pair();
             let hits = dirs
                 .iter()
                 .filter(|d| {
                     let dir = t1 * d.x + n * d.y + t2 * d.z;
-                    near.iter().any(|b| ray_box(o, dir, b, AO_RADIUS))
+                    near.iter().any(|&ti| ray_tri(o, dir, &tris[ti as usize]))
                 })
                 .count();
             v.ao = 1.0 - AO_STRENGTH * hits as f32 / dirs.len() as f32;
+            done.insert(key, v.ao);
         }
         self
     }
 }
 
-fn box_dist(p: Vec3, (lo, hi): &(Vec3, Vec3)) -> f32 {
-    (p - p.clamp(*lo, *hi)).length()
-}
-
-fn ray_box(o: Vec3, d: Vec3, (lo, hi): &(Vec3, Vec3), max_t: f32) -> bool {
-    let inv = d.recip();
-    let (a, b) = ((*lo - o) * inv, (*hi - o) * inv);
-    let (tmin, tmax) = (a.min(b).max_element(), a.max(b).min_element());
-    tmax >= tmin.max(0.0) && tmin <= max_t
+/// Möller–Trumbore, hit within (0, AO_RADIUS].
+fn ray_tri(o: Vec3, d: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
+    let (e1, e2) = (*b - *a, *c - *a);
+    let p = d.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-8 {
+        return false;
+    }
+    let s = o - *a;
+    let u = s.dot(p) / det;
+    let q = s.cross(e1);
+    let v = d.dot(q) / det;
+    let t = e2.dot(q) / det;
+    (0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && t > 1e-4 && t <= AO_RADIUS
 }
 
 /// Fixed, evenly spread directions on the upper (+y) hemisphere,

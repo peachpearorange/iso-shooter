@@ -128,7 +128,7 @@ impl Game {
     }
 
     fn blocks_player(&self, floor: usize, x: i32, z: i32) -> bool {
-        self.level.tile(floor, x, z) == Tile::Wall || self.door_locked(floor, x, z)
+        self.level.solid(floor, x, z) || self.door_locked(floor, x, z)
     }
 
     fn blocks_enemy(&self, floor: usize, x: i32, z: i32) -> bool {

@@ -2,10 +2,12 @@
 //! rigs with their poses, pickups, projectiles and blob shadows.
 
 use crate::level::{floor_y, Level, Tile};
-use crate::mesh::{MeshData, Vertex};
+use crate::mesh::{Look, MeshData, Pattern, Profile, Vertex};
+use crate::props;
 use crate::palette as pal;
 use crate::tuning::*;
-use glam::{Mat4, Vec3};
+use glam::{IVec2, Mat4, Vec2, Vec3};
+use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +74,7 @@ pub const ARM_R: usize = 5;
 
 pub fn build(level: &Level, store: &mut MeshStore) -> Models {
     let floors = (0..level.floors.len()).map(|f| store.add(floor_mesh(level, f))).collect();
-    let door = store.build(|m| m.cuboid(Vec3::ZERO, Vec3::new(1.0, DOOR_HEIGHT, 1.0), pal::DOOR));
+    let door = store.build(|m| m.cuboid(Vec3::ZERO, Vec3::new(1.0, DOOR_HEIGHT, 1.0), Look(pal::DOOR, Pattern::Metal)));
     let mut part = |parent, offset, f: &dyn Fn(&mut MeshData)| Part { mesh: store.build(f), parent, offset };
 
     // Player: forward is +z, right is -x.
@@ -137,42 +139,119 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
     }
 }
 
+const TRIM: Look = Look(pal::WALL_TRIM, Pattern::Metal);
+const PANEL: Look = Look(pal::WALL, Pattern::Panel);
+const RIB: Look = Look(pal::METAL, Pattern::Metal);
+
+/// Wall cross-section (out, y), floor level at y = 0: a skirting board, a
+/// recessed painted panel, a bevel up to a capping band.
+static WALL_PANEL: Profile = Profile {
+    pts: &[
+        (0.0, -SLAB_THICKNESS), (0.0, 0.0), (0.05, 0.0), (0.05, 0.16), (-0.03, 0.16),
+        (-0.03, 1.22), (0.04, 1.3), (0.04, WALL_HEIGHT), (0.0, WALL_HEIGHT),
+    ],
+    looks: &[TRIM, TRIM, TRIM, TRIM, PANEL, TRIM, TRIM, TRIM],
+};
+/// Structural rib: same heights, standing proud of the panel.
+static WALL_RIB: Profile = Profile {
+    pts: &[
+        (0.0, -SLAB_THICKNESS), (0.0, 0.0), (0.1, 0.0), (0.1, 0.16), (0.08, 0.16),
+        (0.08, 1.22), (0.1, 1.3), (0.1, WALL_HEIGHT), (0.0, WALL_HEIGHT),
+    ],
+    looks: &[TRIM, RIB, RIB, RIB, RIB, RIB, RIB, RIB],
+};
+
+/// Closed outlines of the wall region (counter-clockwise, outside on the
+/// right), with every tile edge split into WALL_SUBDIV pieces.
+fn wall_loops(level: &Level, f: usize) -> Vec<Vec<Vec2>> {
+    let wall = |x, z| level.tile(f, x, z) == Tile::Wall;
+    let mut next: HashMap<IVec2, Vec<IVec2>> = HashMap::new();
+    for (z, row) in level.floors[f].iter().enumerate() {
+        for x in 0..row.len() {
+            let (x, z) = (x as i32, z as i32);
+            if !wall(x, z) {
+                continue;
+            }
+            let c = |dx, dz| IVec2::new(x + dx, z + dz);
+            for (open, a, b) in [
+                (!wall(x, z - 1), c(0, 0), c(1, 0)),
+                (!wall(x + 1, z), c(1, 0), c(1, 1)),
+                (!wall(x, z + 1), c(1, 1), c(0, 1)),
+                (!wall(x - 1, z), c(0, 1), c(0, 0)),
+            ] {
+                if open {
+                    next.entry(a).or_default().push(b);
+                }
+            }
+        }
+    }
+    let mut loops = vec![];
+    while let Some(&start) = next.iter().find(|(_, v)| !v.is_empty()).map(|(k, _)| k) {
+        let mut corners = vec![start];
+        let mut at = next.get_mut(&start).unwrap().pop().unwrap();
+        while at != start {
+            corners.push(at);
+            at = next.get_mut(&at).and_then(|v| v.pop()).unwrap_or(start);
+        }
+        loops.push(
+            (0..corners.len())
+                .flat_map(|i| {
+                    let (a, b) = (corners[i].as_vec2(), corners[(i + 1) % corners.len()].as_vec2());
+                    (0..WALL_SUBDIV).map(move |k| a.lerp(b, k as f32 / WALL_SUBDIV as f32))
+                })
+                .collect(),
+        );
+    }
+    loops
+}
+
 /// Static geometry for one floor, in world space.
 fn floor_mesh(level: &Level, f: usize) -> MeshData {
     let mut m = MeshData::default();
     let y = floor_y(f);
-    let rows = &level.floors[f];
-    for (z, row) in rows.iter().enumerate() {
+    for (z, row) in level.floors[f].iter().enumerate() {
         for (x, &t) in row.iter().enumerate() {
             let (xi, zi) = (x as i32, z as i32);
-            let n = |dx: i32, dz: i32| level.tile(f, xi + dx, zi + dz);
             let x0 = Vec3::new(x as f32, y, z as f32);
-            // emit a side face only where the neighbour leaves it exposed
-            let open = |covering: &dyn Fn(Tile) -> bool| {
-                [!covering(n(-1, 0)), !covering(n(1, 0)), false, true, !covering(n(0, -1)), !covering(n(0, 1))]
-            };
             match t {
-                Tile::Floor => m.cuboid_faces(
-                    x0 - Vec3::Y * SLAB_THICKNESS,
-                    x0 + Vec3::new(1.0, 0.0, 1.0),
-                    pal::FLOOR,
-                    open(&|t| matches!(t, Tile::Floor | Tile::Wall)),
-                ),
-                Tile::Wall => m.cuboid_faces(
-                    x0 - Vec3::Y * SLAB_THICKNESS,
-                    x0 + Vec3::new(1.0, WALL_HEIGHT, 1.0),
-                    pal::WALL,
-                    open(&|t| t == Tile::Wall),
-                ),
+                Tile::Floor => {
+                    let n = |dx, dz| matches!(level.tile(f, xi + dx, zi + dz), Tile::Floor | Tile::Wall);
+                    let faces = [!n(-1, 0), !n(1, 0), false, false, !n(0, -1), !n(0, 1)];
+                    m.cuboid_faces(x0 - Vec3::Y * SLAB_THICKNESS, x0 + Vec3::new(1.0, 0.0, 1.0), TRIM, faces);
+                    let top = [x0, x0 + Vec3::Z, x0 + Vec3::new(1.0, 0.0, 1.0), x0 + Vec3::X];
+                    m.quad(top, Vec3::Y, Look(pal::FLOOR, Pattern::Deck));
+                }
+                Tile::Wall => {
+                    let h = x0 + Vec3::Y * WALL_HEIGHT;
+                    m.quad([h, h + Vec3::Z, h + Vec3::new(1.0, 0.0, 1.0), h + Vec3::X], Vec3::Y, TRIM);
+                }
                 Tile::Grate => {
                     for k in 0..3 {
                         let z0 = z as f32 + k as f32 / 3.0 + 0.08;
-                        m.cuboid(Vec3::new(x as f32, y - 0.1, z0), Vec3::new(x as f32 + 1.0, y, z0 + 0.18), pal::GRATE);
+                        let bar = Look(pal::GRATE, Pattern::Metal);
+                        m.cuboid(Vec3::new(x as f32, y - 0.1, z0), Vec3::new(x as f32 + 1.0, y, z0 + 0.18), bar);
                     }
                 }
                 Tile::Void => {}
             }
         }
+    }
+    for contour in wall_loops(level, f) {
+        // ribs at corners (both sides of a corner must match) and at a
+        // fixed world spacing along straight runs
+        let n = contour.len();
+        let dir = |i: usize| (contour[(i + 1) % n] - contour[i]).normalize();
+        let turns = |i: usize| dir((i + n - 1) % n).dot(dir(i)) < 0.99;
+        let rib = |i: usize| {
+            let mid = (contour[i] + contour[(i + 1) % n]) / 2.0;
+            let along = if dir(i).x.abs() > 0.5 { mid.x } else { mid.y };
+            turns(i) || turns((i + 1) % n) || along.rem_euclid(WALL_RIB_SPACING) < 1.0 / WALL_SUBDIV as f32
+        };
+        // keep only the points where the direction or the profile changes
+        let keep: Vec<usize> = (0..n).filter(|&i| turns(i) || rib(i) != rib((i + n - 1) % n)).collect();
+        let points: Vec<Vec2> = keep.iter().map(|&i| contour[i]).collect();
+        let profiles: Vec<&Profile> = keep.iter().map(|&i| if rib(i) { &WALL_RIB } else { &WALL_PANEL }).collect();
+        m.loft(&points, y, 1.0, |i| profiles[i]);
     }
     let pad = |m: &mut MeshData, s: &crate::level::Spot, c| {
         m.block(Vec3::new(s.x, y + 0.04, s.z), Vec3::new(0.9, 0.08, 0.9), c)
@@ -184,6 +263,9 @@ fn floor_mesh(level: &Level, f: usize) -> MeshData {
     }
     for s in level.file.checkpoints.iter().filter(|s| s.floor == f) {
         pad(&mut m, s, pal::CHECKPOINT);
+    }
+    for p in level.props.iter().filter(|p| p.floor == f) {
+        props::build(&mut m, p, y);
     }
     m.bake_ao()
 }

@@ -11,3 +11,7 @@ ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 wgpu = "31.0.1"
 winit = "0.30"
+
+# Mesh generation (AO baking) is too slow unoptimised.
+[profile.dev]
+opt-level = 1

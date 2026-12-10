@@ -5,6 +5,7 @@ mod level;
 mod mesh;
 mod models;
 mod palette;
+mod props;
 mod render;
 mod tuning;
 

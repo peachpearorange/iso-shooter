@@ -5,11 +5,15 @@ const fn rgb(hex: u32) -> [f32; 3] {
 }
 
 pub const SPACE: [f32; 3] = rgb(0x1a1c3a);
-pub const OUTLINE: [f32; 3] = rgb(0x14101e);
 pub const SHADOW: [f32; 3] = rgb(0x2a2340);
 pub const FLOOR: [f32; 3] = rgb(0x8fa3c4);
 pub const WALL: [f32; 3] = rgb(0x5b6ee1);
-pub const GRATE: [f32; 3] = rgb(0xc9d4e6);
+pub const WALL_TRIM: [f32; 3] = rgb(0x3d4a9e);
+pub const WOOD: [f32; 3] = rgb(0xc8894a);
+pub const WOOD_DARK: [f32; 3] = rgb(0x8f5a2e);
+pub const BARREL_A: [f32; 3] = rgb(0xe8452c);
+pub const BARREL_B: [f32; 3] = rgb(0x2fb8a6);
+pub const GRATE: [f32; 3] = rgb(0x8890a8);
 pub const DOOR: [f32; 3] = rgb(0xff5a3c);
 pub const ELEVATOR: [f32; 3] = rgb(0x3ee08f);
 pub const CHECKPOINT: [f32; 3] = rgb(0x40c8ff);

@@ -53,6 +53,8 @@ pub struct LevelFile {
 pub struct Level {
     pub file: LevelFile,
     pub floors: Vec<Vec<Vec<Tile>>>, // [floor][z][x]
+    pub props: Vec<crate::props::Prop>,
+    prop_tiles: std::collections::HashSet<(usize, i32, i32)>,
 }
 
 pub fn floor_y(floor: usize) -> f32 {
@@ -82,7 +84,15 @@ impl Level {
             .iter()
             .map(|rows| rows.iter().map(|r| r.chars().map(parse_tile).collect()).collect())
             .collect();
-        Level { file, floors }
+        let mut level = Level { file, floors, props: vec![], prop_tiles: Default::default() };
+        level.props = crate::props::place(&level);
+        level.prop_tiles = level.props.iter().map(|p| (p.floor, p.x, p.z)).collect();
+        level
+    }
+
+    /// Walls and props block movement and shots.
+    pub fn solid(&self, floor: usize, x: i32, z: i32) -> bool {
+        self.tile(floor, x, z) == Tile::Wall || self.prop_tiles.contains(&(floor, x, z))
     }
 
     pub fn tile(&self, floor: usize, x: i32, z: i32) -> Tile {
