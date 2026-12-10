@@ -22,5 +22,11 @@ or just build the APK (`target/release/apk/iso-shooter.apk`):
 
     cargo apk build --lib --release
 
+Release builds need a signing key. To use the Android debug key:
+`export CARGO_APK_RELEASE_KEYSTORE=~/.android/debug.keystore CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android`.
+
+GitHub Actions (`.github/workflows/android.yml`) builds the APK on every push,
+signed with a throwaway key, and attaches it to the run as `iso-shooter-apk`.
+
 Packaging settings (app id, SDK levels, landscape orientation) are under
 `[package.metadata.android]` in `Cargo.toml`.

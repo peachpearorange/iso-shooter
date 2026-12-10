@@ -99,3 +99,4 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Packaged with `cargo apk` (settings in `Cargo.toml`), arm64 only, min SDK 26, landscape.
 - The level is compiled into the binary so no asset loading is needed on the phone.
 - The GPU surface is rebuilt each time the app resumes.
+- CI signs the release APK with a keystore generated per run (no secrets to configure; reinstalling over a previous CI build needs an uninstall first).

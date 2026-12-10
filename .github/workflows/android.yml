@@ -19,6 +19,9 @@ jobs:
         # the runner image ships the Android SDK and NDK
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          keytool -genkeypair -keystore ci.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          export CARGO_APK_RELEASE_KEYSTORE="$PWD/ci.keystore"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
           cargo apk build --lib --release
       - uses: actions/upload-artifact@v4
         with:
