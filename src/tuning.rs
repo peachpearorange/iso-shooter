@@ -118,9 +118,11 @@ pub const BOLTS_PER_CRATE: u32 = 4;
 pub const CRATE_AMMO_CHANCE: f32 = 0.5; // otherwise bolts
 
 // Touch controls, in low-res pixels
-pub const STICK_RADIUS: f32 = 24.0; // the aim stick fires once the thumb reaches this
+pub const STICK_RADIUS: f32 = 40.0; // the aim stick fires once the thumb reaches this
 pub const BOMB_TOUCH_RANGE: f32 = 5.0; // world units: where a bomb lands when aimed by stick
-pub const BUTTON_SIZE: f32 = 22.0;
+pub const BUTTON_SIZE: f32 = 40.0;
+pub const BUTTON_TEXT_SCALE: i32 = 2; // button labels drawn at this many pixels per font pixel
+pub const STICK_KNOB_RADIUS: f32 = 8.0;
 pub const WHEEL_RADIUS: f32 = 50.0;
 
 // Shadows

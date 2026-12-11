@@ -91,11 +91,16 @@ impl Hud {
     }
 
     fn text(&mut self, x: i32, y: i32, s: &str, c: [f32; 3]) {
+        self.text_scaled(x, y, s, c, 1);
+    }
+
+    /// Text with each font pixel drawn as an n x n block.
+    fn text_scaled(&mut self, x: i32, y: i32, s: &str, c: [f32; 3], n: i32) {
         for (k, ch) in s.chars().enumerate() {
             for (row, bits) in glyph(ch).iter().enumerate() {
                 for col in 0..3 {
                     if bits & (4 >> col) != 0 {
-                        self.put(x + k as i32 * 4 + col, y + row as i32, c);
+                        self.rect(x + (k as i32 * 4 + col) * n, y + row as i32 * n, n, n, c, true);
                     }
                 }
             }
@@ -124,11 +129,12 @@ impl Hud {
             for (_, label, at) in controls::buttons(sizef) {
                 let s = BUTTON_SIZE as i32;
                 self.rect(at.x as i32, at.y as i32, s, s, pal::HUD_TEXT, false);
-                self.text(at.x as i32 + (s - text_width(label)) / 2, at.y as i32 + s / 2 - 2, label, pal::HUD_TEXT);
+                let n = BUTTON_TEXT_SCALE;
+                self.text_scaled(at.x as i32 + (s - text_width(label) * n) / 2, at.y as i32 + (s - 5 * n) / 2, label, pal::HUD_TEXT, n);
             }
             for (origin, knob) in touches.sticks() {
                 self.circle(origin, STICK_RADIUS, pal::HUD_TEXT);
-                self.circle(knob, 4.0, pal::HUD_TEXT);
+                self.circle(knob, STICK_KNOB_RADIUS, pal::HUD_TEXT);
             }
         }
 
