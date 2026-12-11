@@ -116,8 +116,6 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
         part(None, Vec3::new(-0.11, 0.5, 0.0), &|m| m.block(Vec3::new(0.0, -0.25, 0.0), Vec3::new(0.15, 0.5, 0.17), pal::METAL)),
         part(Some(TORSO), Vec3::new(0.29, 0.4, 0.0), &|m| {
             m.block(Vec3::new(0.0, -0.18, 0.0), Vec3::new(0.12, 0.36, 0.12), pal::PLAYER_BODY);
-            m.block(Vec3::new(0.0, -0.42, 0.0), Vec3::new(0.06, 0.22, 0.06), pal::METAL); // wrench handle
-            m.block(Vec3::new(0.0, -0.55, 0.0), Vec3::new(0.2, 0.08, 0.08), pal::METAL); // wrench head
         }),
         part(Some(TORSO), Vec3::new(-0.29, 0.4, 0.0), &|m| {
             m.block(Vec3::new(0.0, -0.18, 0.0), Vec3::new(0.12, 0.36, 0.12), pal::PLAYER_BODY);
@@ -414,7 +412,6 @@ fn floor_mesh(level: &Level, f: usize, top: f32) -> MeshData {
 pub struct PoseInput {
     pub t: f32,
     pub moving: bool,
-    pub swing: Option<f32>,  // wrench swing progress 0..1
     pub windup: Option<f32>, // charger windup progress 0..1
     pub lunge: bool,
     pub dash: bool,
@@ -448,12 +445,9 @@ pub fn pose(rig_len: usize, is_drone: bool, p: &PoseInput) -> Vec<Mat4> {
     out
 }
 
-/// Player arms: the right holds the blaster forward; the left swings the wrench.
-pub fn player_arms(p: &PoseInput, out: &mut [Mat4]) {
+/// Player arms: the right holds the blaster forward.
+pub fn player_arms(out: &mut [Mat4]) {
     out[ARM_R] = Mat4::from_rotation_x(-FRAC_PI_2);
-    if let Some(s) = p.swing {
-        out[ARM_L] = Mat4::from_rotation_y(1.3 - 2.6 * s) * Mat4::from_rotation_x(-FRAC_PI_2);
-    }
 }
 
 /// World matrices for each part given the root transform and pose.

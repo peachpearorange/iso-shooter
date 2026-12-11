@@ -53,7 +53,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Crate stacks are 1-3 high, taller where more walls surround the tile; each crate is smaller and twisted a little.
 - All props are swept profiles: crates (frame bands, recessed planks, corner boards), barrels (hoops, recessed lid), tanks (foot ring, band, dome), terminals (plinth flaring to a desk, screen on top), machinery (louvred sides, corner posts).
 - Every prop blocks movement and shots for its whole tile.
-- Crates break all at once from one wrench hit, one player blaster shot, or a blast within range; enemy shots don't break them.
+- Crates break all at once when dashed into, from one player blaster shot, or from a blast within range; enemy shots don't break them.
 - A broken crate drops 4 bolts, or (50%) an ammo pickup for a random weapon.
 
 ## Player
@@ -69,7 +69,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Blaster: hold to fire, 1 shot every 0.12 s, 18 u/s, 14 unit range, 1 damage. Ammo starts 60, max 120, +30 per pickup.
 - Bomb glove: one bomb every 0.7 s, lobbed in an arc 1.5 high to the aim point (at most 8 away) at 9 u/s; it flies over walls and explodes on landing.
 - Explosion: radius 1.8, 3 damage to enemies, breaks crates, doesn't hurt the player; shown as a bright sphere growing over 0.2 s. Ammo starts 5, max 10, +3 per pickup.
-- Wrench: hits once at swing start in a 120 degree arc out to 1.4 units, 2 damage, 0.35 s per swing.
+- No wrench: the dash is the melee attack. While dashing, crates within 0.15 of the player's edge break, and each enemy that close takes 2 damage once per dash (the player can't be hurt mid-dash).
 - Projectile hits are tested on the floor plane (x, z) only, ignoring height.
 - Ammo pickups are collected on touch (no magnet); bolts magnet within 2.5 units.
 
@@ -84,7 +84,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Left half: floating move stick (origin where the thumb lands); speed rises linearly with thumb distance, full at the stick edge.
 - Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (50 low-res px) the weapon fires at its normal rate.
 - A stick-aimed bomb lands 5 units away in the aim direction.
-- Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; HIT (wrench) and DASH at the bottom right. Right-edge controls (and the bolt counter, on touch) sit 40 low-res px in from the edge to clear the Android navigation bar.
+- Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; DASH at the bottom right. Right-edge controls (and the bolt counter, on touch) sit 40 low-res px in from the edge to clear the Android navigation bar.
 - Weapon name and ammo are drawn at 2x.
 
 ## Enemies

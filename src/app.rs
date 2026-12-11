@@ -26,7 +26,6 @@ struct App {
     keys: HashSet<KeyCode>,
     pressed: HashSet<KeyCode>, // since the last frame
     lmb: bool,
-    rmb_pressed: bool,
     cursor: Vec2, // window pixels
     touches: Touches,
     buttons: Vec<Button>, // touch buttons pressed since the last frame
@@ -55,7 +54,6 @@ pub fn run(event_loop: EventLoop<()>) {
         keys: HashSet::new(),
         pressed: HashSet::new(),
         lmb: false,
-        rmb_pressed: false,
         cursor: Vec2::ZERO,
         touches: Touches::default(),
         buttons: vec![],
@@ -91,7 +89,6 @@ impl App {
         self.last = now;
         let pressed = std::mem::take(&mut self.pressed);
         let buttons = std::mem::take(&mut self.buttons);
-        let rmb = std::mem::replace(&mut self.rmb_pressed, false);
         let tapped = |b| buttons.contains(&b);
         let (size, _, _) = self.fit();
         let sizef = size.as_vec2();
@@ -128,7 +125,6 @@ impl App {
                     aim_amount,
                     target: pos + glam::Vec3::new(aim.x, 0.0, aim.y) * BOMB_TOUCH_RANGE,
                     fire: at_edge,
-                    wrench: tapped(Button::Wrench),
                     dash: tapped(Button::Dash),
                 }
             } else {
@@ -141,7 +137,6 @@ impl App {
                     aim_amount: 1.0,
                     target,
                     fire: self.lmb,
-                    wrench: rmb,
                     dash: pressed.contains(&KeyCode::ShiftLeft) || pressed.contains(&KeyCode::ShiftRight),
                 }
             };
@@ -199,14 +194,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor = Vec2::new(position.x as f32, position.y as f32),
-            WindowEvent::MouseInput { state, button, .. } => {
-                let down = state == ElementState::Pressed;
-                match button {
-                    MouseButton::Left => self.lmb = down,
-                    MouseButton::Right if down => self.rmb_pressed = true,
-                    _ => {}
-                }
-            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => self.lmb = state == ElementState::Pressed,
             WindowEvent::Touch(t) => {
                 let p = self.to_low(Vec2::new(t.location.x as f32, t.location.y as f32));
                 let size = self.fit().0.as_vec2();

@@ -33,7 +33,6 @@ pub struct Input {
     pub aim_amount: f32, // 0..1: how far the aim is pushed (drawn as the aim line's length)
     pub target: Vec3,  // where a lobbed bomb should land
     pub fire: bool,
-    pub wrench: bool,
     pub dash: bool,
 }
 
@@ -51,7 +50,6 @@ pub struct Player {
     dash_cd: f32,
     dash_dir: Vec2,
     fire_cd: f32,
-    swing: Option<f32>,
     elevator_armed: bool,
     checkpoint: Vec3,
     // last input, for the move mark and aim line
@@ -77,6 +75,7 @@ struct Enemy {
     state: ChargerState,
     timer: f32,
     hit_t: f32,
+    dash_hit: bool, // already hit by the current dash
 }
 
 struct Shot {
@@ -161,6 +160,7 @@ impl Game {
                 state: ChargerState::Chase,
                 timer: DRONE_FIRE_INTERVAL,
                 hit_t: 0.0,
+                dash_hit: false,
             })
             .collect();
         let crates = level.props.iter().enumerate().filter(|(_, p)| p.breakable()).map(|(i, p)| ((p.floor, p.x, p.z), i)).collect();
@@ -179,7 +179,6 @@ impl Game {
                 dash_cd: 0.0,
                 dash_dir: Vec2::Y,
                 fire_cd: 0.0,
-                swing: None,
                 elevator_armed: false,
                 checkpoint: start,
                 move_dir: Vec2::ZERO,
@@ -243,7 +242,6 @@ impl Game {
         p.dash_cd -= dt;
         p.fire_cd -= dt;
         p.dash_t -= dt;
-        p.swing = p.swing.map(|s| s + dt / WRENCH_COOLDOWN).filter(|&s| s < 1.0);
         p.hit_t -= dt;
         p.move_dir = input.dir.clamp_length_max(1.0);
         p.aim_amount = input.aim_amount;
@@ -271,9 +269,18 @@ impl Game {
             p.dash_t = DASH_SECS;
             p.dash_cd = DASH_COOLDOWN;
             p.dash_dir = if p.moving { dir.normalize() } else { p.facing };
+            for e in &mut self.enemies {
+                e.dash_hit = false;
+            }
         }
-        let vel = if p.dash_t > 0.0 { p.dash_dir * DASH_SPEED } else { dir * PLAYER_SPEED };
-        let xz = collide(p.pos.xz() + vel * dt, PLAYER_RADIUS, |x, z| self.solid(floor, x, z));
+        let p = &mut self.player;
+        let dashing = p.dash_t > 0.0;
+        let vel = if dashing { p.dash_dir * DASH_SPEED } else { dir * PLAYER_SPEED };
+        let next = p.pos.xz() + vel * dt;
+        if dashing {
+            self.dash_hits(floor, next);
+        }
+        let xz = collide(next, PLAYER_RADIUS, |x, z| self.solid(floor, x, z));
         let p = &mut self.player;
         p.pos = Vec3::new(xz.x, p.pos.y, xz.y);
         if self.level.ground_below(xz, p.pos.y).is_none_or(|g| g < p.pos.y - 0.01) {
@@ -306,30 +313,6 @@ impl Game {
                     let dur = reach.length().max(1.0) / BOMB_SPEED;
                     self.bombs.push(Bomb { from, to, t: 0.0, dur });
                 }
-            }
-        }
-        if input.wrench && p.swing.is_none() {
-            p.swing = Some(0.0);
-            let (pp, facing) = (p.pos, p.facing);
-            let cos_half = (WRENCH_ARC_DEG.to_radians() / 2.0).cos();
-            let in_arc = |at: Vec2, r: f32| {
-                let d = at - pp.xz();
-                d.length() < WRENCH_RANGE + r && d.normalize_or_zero().dot(facing) >= cos_half
-            };
-            for e in self.enemies.iter_mut().filter(|e| (e.pos.y - pp.y).abs() < 2.0) {
-                if in_arc(e.pos.xz(), enemy_radius(e.kind)) {
-                    e.health -= WRENCH_DAMAGE;
-                    e.hit_t = HIT_FLASH_SECS;
-                }
-            }
-            let hit: Vec<_> = self
-                .crates
-                .keys()
-                .filter(|&&(f, x, z)| f == floor && in_arc(Vec2::new(x as f32 + 0.5, z as f32 + 0.5), 0.5))
-                .copied()
-                .collect();
-            for c in hit {
-                self.break_crate(c);
             }
         }
 
@@ -457,6 +440,26 @@ impl Game {
             e.pos = Vec3::new(xz.x, e.pos.y, xz.y);
         }
         self.hurt_player(damage);
+    }
+
+    /// A dash reaching `at` breaks the crates and hits the enemies it touches.
+    fn dash_hits(&mut self, floor: usize, at: Vec2) {
+        let reach = PLAYER_RADIUS + DASH_HIT_REACH;
+        for e in self.enemies.iter_mut().filter(|e| !e.dash_hit && self.level.floor_of(e.pos.y) == floor) {
+            if e.pos.xz().distance(at) < reach + enemy_radius(e.kind) {
+                e.health -= DASH_DAMAGE;
+                e.hit_t = HIT_FLASH_SECS;
+                e.dash_hit = true;
+            }
+        }
+        let touching = |&&(f, x, z): &&(usize, i32, i32)| {
+            let nearest = at.clamp(Vec2::new(x as f32, z as f32), Vec2::new(x as f32 + 1.0, z as f32 + 1.0));
+            f == floor && nearest.distance(at) < reach
+        };
+        let hit: Vec<_> = self.crates.keys().filter(touching).copied().collect();
+        for c in hit {
+            self.break_crate(c);
+        }
     }
 
     fn hurt_player(&mut self, damage: i32) {
@@ -637,13 +640,12 @@ impl Game {
         let pin = PoseInput {
             t,
             moving: p.moving,
-            swing: p.swing.map(stepped),
             windup: None,
             lunge: false,
             dash: p.dash_t > 0.0,
         };
         let mut pose = models::pose(m.player.len(), false, &pin);
-        models::player_arms(&pin, &mut pose);
+        models::player_arms(&mut pose);
         let root = Mat4::from_rotation_translation(face(p.facing), p.pos);
         for (part, w) in m.player.iter().zip(models::rig_world(&m.player, root, &pose)) {
             out.push(flashed(part.mesh, w, p.hit_t));
@@ -673,7 +675,6 @@ impl Game {
             let pin = PoseInput {
                 t,
                 moving: e.moving,
-                swing: None,
                 windup: (e.state == ChargerState::Windup).then(|| stepped(1.0 - e.timer / CHARGER_WINDUP)),
                 lunge: e.state == ChargerState::Recover && e.timer > CHARGER_RECOVER * 0.5,
                 dash: false,
@@ -712,4 +713,5 @@ impl Game {
         out
     }
 }
+
 
