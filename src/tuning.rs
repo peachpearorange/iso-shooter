@@ -1,6 +1,7 @@
 //! Every tunable number lives here.
 
 // Rendering
+// smallest low-res view; the image grows past it to fill the window at a whole-number scale
 pub const LOW_W: u32 = 480;
 pub const LOW_H: u32 = 270;
 pub const MARGIN: u32 = 1;

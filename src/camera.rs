@@ -53,7 +53,8 @@ impl Camera {
         (Vec2::new(y.cos(), -y.sin()), Vec2::new(-y.sin(), -y.cos()))
     }
 
-    pub fn frame(&self) -> Frame {
+    /// `size`: the low-res image size in texels.
+    pub fn frame(&self, size: Vec2) -> Frame {
         let (back, right, up) = self.basis();
         let tx = self.target.dot(right) * TEXELS_PER_UNIT;
         let ty = self.target.dot(up) * TEXELS_PER_UNIT;
@@ -67,8 +68,8 @@ impl Camera {
             Vec4::new(-right.dot(eye), -up.dot(eye), -back.dot(eye), 1.0),
         );
         // orthographic, depth 0..1 from near to far
-        let hw = (LOW_W + 2 * MARGIN) as f32 / 2.0 / TEXELS_PER_UNIT;
-        let hh = (LOW_H + 2 * MARGIN) as f32 / 2.0 / TEXELS_PER_UNIT;
+        let hw = (size.x + 2.0 * MARGIN as f32) / 2.0 / TEXELS_PER_UNIT;
+        let hh = (size.y + 2.0 * MARGIN as f32) / 2.0 / TEXELS_PER_UNIT;
         let range = CAMERA_FAR - CAMERA_NEAR;
         let proj = Mat4::from_cols(
             Vec4::new(1.0 / hw, 0.0, 0.0, 0.0),
@@ -79,18 +80,18 @@ impl Camera {
         Frame { view_proj: proj * view, frac }
     }
 
-    /// Ray through a point of the 480x270 image (pixels from top-left),
-    /// using the unsnapped camera.
-    pub fn ray(&self, px: Vec2) -> (Vec3, Vec3) {
+    /// Ray through a point of the low-res image of `size` (pixels from
+    /// top-left), using the unsnapped camera.
+    pub fn ray(&self, px: Vec2, size: Vec2) -> (Vec3, Vec3) {
         let (back, right, up) = self.basis();
-        let sx = (px.x - LOW_W as f32 / 2.0) / TEXELS_PER_UNIT;
-        let sy = (LOW_H as f32 / 2.0 - px.y) / TEXELS_PER_UNIT;
+        let sx = (px.x - size.x / 2.0) / TEXELS_PER_UNIT;
+        let sy = (size.y / 2.0 - px.y) / TEXELS_PER_UNIT;
         (self.target + back * CAMERA_DISTANCE + right * sx + up * sy, -back)
     }
 
     /// Where a low-res pixel's ray hits the horizontal plane at height `y`.
-    pub fn pick(&self, px: Vec2, y: f32) -> Vec3 {
-        let (o, d) = self.ray(px);
+    pub fn pick(&self, px: Vec2, size: Vec2, y: f32) -> Vec3 {
+        let (o, d) = self.ray(px, size);
         o + d * ((y - o.y) / d.y)
     }
 }

@@ -1,11 +1,12 @@
 //! wgpu renderer: scene at low res -> whole-number upscale with sub-texel
-//! offset and the HUD on top.
+//! offset and the HUD on top. The low-res size follows the window (see `fit`).
 
 use crate::camera::Frame;
 use crate::game::Draw;
 use crate::models::MeshStore;
 use crate::palette as pal;
 use crate::tuning::*;
+use glam::{IVec2, UVec2, Vec2};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
@@ -32,13 +33,38 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     draws: wgpu::Buffer,
     blit_params: wgpu::Buffer,
-    hud_tex: wgpu::Texture,
-    depth_view: wgpu::TextureView,
-    low_view: wgpu::TextureView,
     scene_pipe: wgpu::RenderPipeline,
     blit_pipe: wgpu::RenderPipeline,
     scene_bg: wgpu::BindGroup,
+    targets: Targets,
+}
+
+/// Everything sized by the low-res image, rebuilt when the window resizes.
+struct Targets {
+    size: UVec2,
+    hud_tex: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    low_view: wgpu::TextureView,
     blit_bg: wgpu::BindGroup,
+}
+
+fn targets(device: &wgpu::Device, blit_pipe: &wgpu::RenderPipeline, blit_params: &wgpu::Buffer, size: UVec2) -> Targets {
+    let (lw, lh) = (size.x + 2 * MARGIN, size.y + 2 * MARGIN);
+    let target = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let view = |t: wgpu::Texture| t.create_view(&Default::default());
+    let depth_view = view(low_texture(device, lw, lh, DEPTH_FMT, wgpu::TextureUsages::RENDER_ATTACHMENT));
+    let low_view = view(low_texture(device, lw, lh, COLOR_FMT, target));
+    let hud_tex = low_texture(device, size.x, size.y, COLOR_FMT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+    let blit_bg = bind_group(
+        device,
+        blit_pipe,
+        &[
+            wgpu::BindingResource::TextureView(&low_view),
+            wgpu::BindingResource::TextureView(&hud_tex.create_view(&Default::default())),
+            blit_params.as_entire_binding(),
+        ],
+    );
+    Targets { size, hud_tex, depth_view, low_view, blit_bg }
 }
 
 fn low_texture(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
@@ -87,11 +113,16 @@ fn bind_group(device: &wgpu::Device, pipe: &wgpu::RenderPipeline, res: &[wgpu::B
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(0), entries: &entries })
 }
 
-/// Top-left of the upscaled image in window pixels, and the whole-number scale.
-pub fn letterbox(w: u32, h: u32) -> (glam::Vec2, f32) {
+/// For a window of w x h pixels: the low-res image size, the top-left of
+/// its upscaled image in window pixels, and the whole-number scale. The
+/// scale is the largest that still shows LOW_W x LOW_H; the image is then
+/// grown (to even sizes) until it covers the window, and centred.
+pub fn fit(w: u32, h: u32) -> (UVec2, Vec2, f32) {
     let scale = (w / LOW_W).min(h / LOW_H).max(1);
-    let origin = glam::IVec2::new((w as i32 - (LOW_W * scale) as i32) / 2, (h as i32 - (LOW_H * scale) as i32) / 2);
-    (origin.as_vec2(), scale as f32)
+    let even = |n: u32| n.div_ceil(scale).next_multiple_of(2);
+    let size = UVec2::new(even(w), even(h));
+    let origin = (IVec2::new(w as i32, h as i32) - (size * scale).as_ivec2()) / 2;
+    (size, origin.as_vec2(), scale as f32)
 }
 
 impl Renderer {
@@ -143,14 +174,6 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (lw, lh) = (LOW_W + 2 * MARGIN, LOW_H + 2 * MARGIN);
-        let target = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        let view = |t: wgpu::Texture| t.create_view(&Default::default());
-        let depth_view = view(low_texture(&device, lw, lh, DEPTH_FMT, wgpu::TextureUsages::RENDER_ATTACHMENT));
-        let low_view = view(low_texture(&device, lw, lh, COLOR_FMT, target));
-        let hud_tex = low_texture(&device, LOW_W, LOW_H, COLOR_FMT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
-        let hud_view = hud_tex.create_view(&Default::default());
-
         let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/scene.wgsl").into()),
@@ -194,15 +217,7 @@ impl Renderer {
         let blit_pipe = fullscreen_pipeline(&device, include_str!("shaders/blit.wgsl"), format);
 
         let scene_bg = bind_group(&device, &scene_pipe, &[globals.as_entire_binding()]);
-        let blit_bg = bind_group(
-            &device,
-            &blit_pipe,
-            &[
-                wgpu::BindingResource::TextureView(&low_view),
-                wgpu::BindingResource::TextureView(&hud_view),
-                blit_params.as_entire_binding(),
-            ],
-        );
+        let targets = targets(&device, &blit_pipe, &blit_params, fit(config.width, config.height).0);
 
         Renderer {
             surface,
@@ -215,13 +230,10 @@ impl Renderer {
             globals,
             draws,
             blit_params,
-            hud_tex,
-            depth_view,
-            low_view,
             scene_pipe,
             blit_pipe,
             scene_bg,
-            blit_bg,
+            targets,
         }
     }
 
@@ -230,7 +242,15 @@ impl Renderer {
             self.config.width = w;
             self.config.height = h;
             self.surface.configure(&self.device, &self.config);
+            let size = fit(w, h).0;
+            if size != self.targets.size {
+                self.targets = targets(&self.device, &self.blit_pipe, &self.blit_params, size);
+            }
         }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
     }
 
     pub fn render(&mut self, frame: &Frame, draws: &[Draw], hud: &[u8]) {
@@ -257,18 +277,19 @@ impl Renderer {
             .collect();
         self.queue.write_buffer(&self.draws, 0, bytemuck::cast_slice(&data));
 
-        let (origin, scale) = letterbox(self.config.width, self.config.height);
+        let (size, origin, scale) = fit(self.config.width, self.config.height);
+        let t = &self.targets;
         let bp = [
-            origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, LOW_W as f32, LOW_H as f32,
+            origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, size.x as f32, size.y as f32,
             pal::SPACE[0], pal::SPACE[1], pal::SPACE[2], 0.0, pal::STAR[0], pal::STAR[1], pal::STAR[2], STAR_DENSITY,
         ];
         self.queue.write_buffer(&self.blit_params, 0, bytemuck::cast_slice(&bp));
 
         self.queue.write_texture(
-            self.hud_tex.as_image_copy(),
+            t.hud_tex.as_image_copy(),
             hud,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(LOW_W * 4), rows_per_image: None },
-            wgpu::Extent3d { width: LOW_W, height: LOW_H, depth_or_array_layers: 1 },
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(t.size.x * 4), rows_per_image: None },
+            wgpu::Extent3d { width: t.size.x, height: t.size.y, depth_or_array_layers: 1 },
         );
 
         let mut enc = self.device.create_command_encoder(&Default::default());
@@ -286,9 +307,9 @@ impl Renderer {
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[attach(&self.low_view, pal::SPACE, 0.0)],
+                color_attachments: &[attach(&t.low_view, pal::SPACE, 0.0)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: &t.depth_view,
                     depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                     stencil_ops: None,
                 }),
@@ -317,7 +338,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_pipeline(&self.blit_pipe);
-            pass.set_bind_group(0, &self.blit_bg, &[]);
+            pass.set_bind_group(0, &t.blit_bg, &[]);
             pass.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()]);

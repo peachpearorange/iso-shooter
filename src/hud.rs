@@ -1,13 +1,14 @@
-//! HUD drawn into a 480x270 RGBA image with a tiny pixel font.
+//! HUD drawn into an RGBA image the size of the low-res view, with a tiny pixel font.
 
-use crate::controls::{self, Touches, BUTTONS};
+use crate::controls::{self, Touches};
 use crate::game::{Game, WEAPONS};
 use crate::palette as pal;
 use crate::tuning::*;
-use glam::Vec2;
+use glam::{UVec2, Vec2};
 
 pub struct Hud {
     pub pixels: Vec<u8>,
+    size: UVec2,
 }
 
 /// 3x5 glyphs, one row per 3-bit number (bit 2 = left column).
@@ -61,12 +62,12 @@ fn text_width(s: &str) -> i32 {
 
 impl Hud {
     pub fn new() -> Hud {
-        Hud { pixels: vec![0; (LOW_W * LOW_H * 4) as usize] }
+        Hud { pixels: vec![], size: UVec2::ZERO }
     }
 
     fn put(&mut self, x: i32, y: i32, c: [f32; 3]) {
-        if x >= 0 && y >= 0 && (x as u32) < LOW_W && (y as u32) < LOW_H {
-            let i = ((y as u32 * LOW_W + x as u32) * 4) as usize;
+        if x >= 0 && y >= 0 && (x as u32) < self.size.x && (y as u32) < self.size.y {
+            let i = ((y as u32 * self.size.x + x as u32) * 4) as usize;
             self.pixels[i..i + 4].copy_from_slice(&[(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8, 255]);
         }
     }
@@ -102,8 +103,11 @@ impl Hud {
     }
 
     /// `wheel`: the highlighted slot while the weapon wheel is open.
-    pub fn draw(&mut self, game: &Game, wheel: Option<usize>, touches: &Touches) {
-        self.pixels.fill(0);
+    pub fn draw(&mut self, size: UVec2, game: &Game, wheel: Option<usize>, touches: &Touches) {
+        self.size = size;
+        self.pixels.clear();
+        self.pixels.resize((size.x * size.y * 4) as usize, 0);
+        let sizef = size.as_vec2();
         let p = &game.player;
         for i in 0..PLAYER_MAX_HEALTH {
             self.rect(4 + i * 9, 4, 7, 7, pal::HUD_HEALTH, i < p.health);
@@ -112,12 +116,12 @@ impl Hud {
         self.text(4, 14, p.weapon.name(), pal::HUD_TEXT);
         self.text(4 + text_width(p.weapon.name()) + 4, 14, &ammo, pal::HUD_TEXT);
         let n = p.bolts.to_string();
-        let x = LOW_W as i32 - 4 - text_width(&n);
+        let x = size.x as i32 - 4 - text_width(&n);
         self.text(x, 4, &n, pal::HUD_TEXT);
         self.rect(x - 8, 4, 5, 5, pal::BOLT, true);
 
         if touches.seen {
-            for (_, label, at) in BUTTONS {
+            for (_, label, at) in controls::buttons(sizef) {
                 let s = BUTTON_SIZE as i32;
                 self.rect(at.x as i32, at.y as i32, s, s, pal::HUD_TEXT, false);
                 self.text(at.x as i32 + (s - text_width(label)) / 2, at.y as i32 + s / 2 - 2, label, pal::HUD_TEXT);
@@ -130,7 +134,7 @@ impl Hud {
 
         if let Some(sel) = wheel {
             for (i, w) in WEAPONS.iter().enumerate() {
-                let at = controls::wheel_slot_pos(i, WEAPONS.len());
+                let at = controls::wheel_slot_pos(i, WEAPONS.len(), sizef);
                 let label = format!("{} {}", w.name(), p.ammo[i]);
                 let col = if i == sel { pal::BOLT } else { pal::HUD_TEXT };
                 self.text(at.x as i32 - text_width(&label) / 2, at.y as i32 - 2, &label, col);

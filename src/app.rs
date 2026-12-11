@@ -4,7 +4,7 @@ use crate::controls::{self, Button, Touches};
 use crate::game::{self, Game, WEAPONS};
 use crate::tuning::*;
 use crate::{camera, hud, level, models, render};
-use glam::{Vec2, Vec3Swizzles};
+use glam::{UVec2, Vec2, Vec3Swizzles};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -67,10 +67,15 @@ pub fn run(event_loop: EventLoop<()>) {
 }
 
 impl App {
-    /// Window pixels to low-res (480x270) pixels.
+    /// Low-res image size, its top-left in window pixels, and the scale.
+    fn fit(&self) -> (UVec2, Vec2, f32) {
+        let s = self.window.as_ref().map_or(Default::default(), |w| w.inner_size());
+        render::fit(s.width.max(1), s.height.max(1))
+    }
+
+    /// Window pixels to low-res pixels.
     fn to_low(&self, p: Vec2) -> Vec2 {
-        let size = self.window.as_ref().map_or((1, 1), |w| (w.inner_size().width, w.inner_size().height));
-        let (origin, scale) = render::letterbox(size.0, size.1);
+        let (_, origin, scale) = self.fit();
         (p - origin) / scale
     }
 
@@ -88,6 +93,8 @@ impl App {
         let buttons = std::mem::take(&mut self.buttons);
         let rmb = std::mem::replace(&mut self.rmb_pressed, false);
         let tapped = |b| buttons.contains(&b);
+        let (size, _, _) = self.fit();
+        let sizef = size.as_vec2();
 
         // weapon wheel: Tab held on desktop, the WPN button on touch
         if (pressed.contains(&KeyCode::Tab) || tapped(Button::Weapons)) && self.wheel.is_none() {
@@ -97,7 +104,7 @@ impl App {
         if self.wheel.is_some() {
             let pointer = if self.wheel_by_touch { self.touches.latest() } else { Some(self.to_low(self.cursor)) };
             if let Some(p) = pointer {
-                self.wheel = Some(controls::wheel_slot(p, WEAPONS.len()));
+                self.wheel = Some(controls::wheel_slot(p, WEAPONS.len(), sizef));
             }
             if !self.wheel_by_touch && !self.keys.contains(&KeyCode::Tab) {
                 self.close_wheel();
@@ -126,7 +133,7 @@ impl App {
             } else {
                 let axis = |neg, pos| (self.keys.contains(&pos) as i32 - self.keys.contains(&neg) as i32) as f32;
                 let keys = Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyW, KeyCode::KeyS));
-                let target = self.camera.pick(self.to_low(self.cursor), self.game.player.pos.y);
+                let target = self.camera.pick(self.to_low(self.cursor), sizef, self.game.player.pos.y);
                 game::Input {
                     dir: screen_to_ground(keys.normalize_or_zero()),
                     aim: (target - self.game.player.pos).xz(),
@@ -140,10 +147,15 @@ impl App {
             self.camera.update(dt, self.game.player.pos);
         }
 
-        self.hud.draw(&self.game, self.wheel, &self.touches);
+        self.hud.draw(size, &self.game, self.wheel, &self.touches);
         let draws = self.game.draws(&self.models);
-        if let Some(r) = &mut self.renderer {
-            r.render(&self.camera.frame(), &draws, &self.hud.pixels);
+        let window = self.window.as_ref().map(|w| w.inner_size());
+        if let (Some(r), Some(s)) = (&mut self.renderer, window.filter(|s| s.width > 0 && s.height > 0)) {
+            // keep the renderer at the size the HUD and camera were laid out for
+            if r.size() != (s.width, s.height) {
+                r.resize(s.width, s.height);
+            }
+            r.render(&self.camera.frame(sizef), &draws, &self.hud.pixels);
         }
     }
 }
@@ -170,11 +182,6 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Resized(s) => {
-                if let Some(r) = &mut self.renderer {
-                    r.resize(s.width, s.height);
-                }
-            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
                     match event.state {
@@ -200,9 +207,10 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Touch(t) => {
                 let p = self.to_low(Vec2::new(t.location.x as f32, t.location.y as f32));
+                let size = self.fit().0.as_vec2();
                 match t.phase {
                     TouchPhase::Started => {
-                        if let Some(b) = self.touches.start(t.id, p) {
+                        if let Some(b) = self.touches.start(t.id, p, size) {
                             self.buttons.push(b);
                         }
                         self.wheel_armed |= self.wheel.is_some() && self.wheel_by_touch;

@@ -6,7 +6,7 @@ struct Params {
     scale: f32,
     to_linear: f32,
     frac: vec2<f32>,
-    size: vec2<f32>, // 480, 270
+    size: vec2<f32>, // low-res image size
     space: vec4<f32>,
     star: vec4<f32>, // rgb, density
 };

@@ -1,6 +1,7 @@
 //! Touch controls: a floating move stick on the left half of the screen,
 //! a floating aim stick on the right half that fires while held at its
-//! edge, and a few buttons. Positions are low-res pixels (480x270).
+//! edge, and a few buttons. Positions are low-res pixels; `size` is the
+//! low-res image size.
 
 use crate::tuning::*;
 use glam::Vec2;
@@ -16,13 +17,15 @@ pub enum Button {
 }
 
 /// Button, label and top-left corner.
-pub const BUTTONS: [(Button, &str, Vec2); 5] = [
-    (Button::RotateLeft, "<", Vec2::new(LOW_W as f32 / 2.0 - BUTTON_SIZE - 3.0, 4.0)),
-    (Button::RotateRight, ">", Vec2::new(LOW_W as f32 / 2.0 + 3.0, 4.0)),
-    (Button::Weapons, "WPN", Vec2::new(LOW_W as f32 - BUTTON_SIZE - 4.0, 18.0)),
-    (Button::Wrench, "HIT", Vec2::new(LOW_W as f32 - BUTTON_SIZE - 4.0, 100.0)),
-    (Button::Dash, "DASH", Vec2::new(LOW_W as f32 - BUTTON_SIZE - 4.0, 128.0)),
-];
+pub fn buttons(size: Vec2) -> [(Button, &'static str, Vec2); 5] {
+    [
+        (Button::RotateLeft, "<", Vec2::new(size.x / 2.0 - BUTTON_SIZE - 3.0, 4.0)),
+        (Button::RotateRight, ">", Vec2::new(size.x / 2.0 + 3.0, 4.0)),
+        (Button::Weapons, "WPN", Vec2::new(size.x - BUTTON_SIZE - 4.0, 18.0)),
+        (Button::Wrench, "HIT", Vec2::new(size.x - BUTTON_SIZE - 4.0, 100.0)),
+        (Button::Dash, "DASH", Vec2::new(size.x - BUTTON_SIZE - 4.0, 128.0)),
+    ]
+}
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -47,18 +50,18 @@ pub struct Touches {
     pub seen: bool,
 }
 
-fn button_at(p: Vec2) -> Option<Button> {
-    BUTTONS.iter().find(|(_, _, c)| p.cmpge(*c).all() && p.cmplt(*c + BUTTON_SIZE).all()).map(|b| b.0)
+fn button_at(p: Vec2, size: Vec2) -> Option<Button> {
+    buttons(size).iter().find(|(_, _, c)| p.cmpge(*c).all() && p.cmplt(*c + BUTTON_SIZE).all()).map(|b| b.0)
 }
 
 impl Touches {
     /// Returns the button pressed by a new touch, if any.
-    pub fn start(&mut self, id: u64, p: Vec2) -> Option<Button> {
+    pub fn start(&mut self, id: u64, p: Vec2, size: Vec2) -> Option<Button> {
         self.seen = true;
-        let button = button_at(p);
+        let button = button_at(p, size);
         let role = match button {
             Some(_) => Role::Button,
-            None if p.x < LOW_W as f32 / 2.0 => Role::Move,
+            None if p.x < size.x / 2.0 => Role::Move,
             None => Role::Aim,
         };
         self.count += 1;
@@ -113,12 +116,12 @@ impl Touches {
 
 /// Which wheel slot a pointer selects: slot i sits at angle i/n of a turn,
 /// starting from the right and going clockwise on screen.
-pub fn wheel_slot(pointer: Vec2, n: usize) -> usize {
-    let d = pointer - Vec2::new(LOW_W as f32, LOW_H as f32) / 2.0;
+pub fn wheel_slot(pointer: Vec2, n: usize, size: Vec2) -> usize {
+    let d = pointer - size / 2.0;
     let a = d.y.atan2(d.x).rem_euclid(std::f32::consts::TAU);
     (a / std::f32::consts::TAU * n as f32 + 0.5) as usize % n
 }
 
-pub fn wheel_slot_pos(i: usize, n: usize) -> Vec2 {
-    Vec2::new(LOW_W as f32, LOW_H as f32) / 2.0 + Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU) * WHEEL_RADIUS
+pub fn wheel_slot_pos(i: usize, n: usize, size: Vec2) -> Vec2 {
+    size / 2.0 + Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU) * WHEEL_RADIUS
 }

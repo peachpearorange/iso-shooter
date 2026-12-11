@@ -27,8 +27,9 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Space (background and window panes) shows a starfield fixed to the screen, drawn in the upscale pass so it never crawls; 0.6% of space pixels are stars.
 - Lower floors: 35% darker and 50% greyer per floor of depth; only static geometry and crates are drawn there.
 - Palette values are treated as final display colours; lighting maths is done on them directly (no linear-space conversion).
-- The HUD is a separate 480x270 layer composited in the upscale pass, so it is not shifted by the sub-texel offset.
-- Window opens at 1440x810 (3x); the remainder of any window size is letterboxed in black.
+- The HUD is a separate low-res layer composited in the upscale pass, so it is not shifted by the sub-texel offset.
+- Window opens at 1440x810 (3x). The scale is the largest whole number that still shows 480x270; the low-res image then grows (in even sizes) to cover the whole window, so wider or taller screens see more of the station instead of black bars. Touch buttons stay anchored to the edges.
+- Android hides the status bar (window FULLSCREEN flag); the navigation bar is left as the system shows it.
 - Per-draw data goes in an instance vertex buffer (not a storage buffer) so it works on mobile GPUs.
 - Backface culling is off.
 - The dev profile builds with opt-level 1, because unoptimised mesh generation took ~5 s at startup.
