@@ -257,7 +257,7 @@ impl Renderer {
         (self.config.width, self.config.height)
     }
 
-    pub fn render(&mut self, frame: &Frame, draws: &[Draw], hud: &[u8]) {
+    pub fn render(&mut self, frame: &Frame, draws: &[Draw], hud: &[u8], star_scroll: f32) {
         let surface_tex = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => {
@@ -285,7 +285,7 @@ impl Renderer {
         let t = &self.targets;
         let bp = [
             origin.x, origin.y, scale, self.to_linear as u32 as f32, frame.frac.x, frame.frac.y, size.x as f32, size.y as f32,
-            pal::SPACE[0], pal::SPACE[1], pal::SPACE[2], 0.0, pal::STAR[0], pal::STAR[1], pal::STAR[2], STAR_DENSITY,
+            pal::SPACE[0], pal::SPACE[1], pal::SPACE[2], star_scroll, pal::STAR[0], pal::STAR[1], pal::STAR[2], STAR_DENSITY,
         ];
         self.queue.write_buffer(&self.blit_params, 0, bytemuck::cast_slice(&bp));
 

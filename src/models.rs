@@ -74,6 +74,8 @@ pub struct Models {
     /// [move mark, move mark at full speed, aim line, aim line firing].
     pub bars: [MeshId; 4],
     pub debris: MeshId,
+    pub shuttle: MeshId,
+    pub ramp: MeshId,
 }
 
 // Part indices used by the pose functions.
@@ -183,6 +185,8 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
             })
         }),
         debris: store.build(|m| m.block(Vec3::ZERO, Vec3::splat(DEBRIS_SIZE), pal::WOOD)),
+        shuttle: store.build(shuttle_hull),
+        ramp: store.build(shuttle_ramp),
     }
 }
 
@@ -415,10 +419,7 @@ fn floor_mesh(level: &Level, f: usize, top: f32) -> MeshData {
     for s in level.file.checkpoints.iter().filter(|s| s.floor == f) {
         pad(&mut m, s, pal::CHECKPOINT);
     }
-    if let Some(s) = level.file.shuttle.filter(|s| s.floor == f) {
-        shuttle(&mut m, &s, y);
-        pad(&mut m, &s.door(), pal::SHUTTLE_PAD);
-    }
+
     for p in level.props.iter().filter(|p| p.floor == f && !p.breakable()) {
         props::build(&mut m, p, y);
     }
@@ -437,14 +438,17 @@ static HULL_PROFILE: Profile = Profile {
     looks: &[UNDERSIDE, UNDERSIDE, HULL, HULL, STRIPE, HULL, CANOPY, HULL],
 };
 
-/// A parked shuttle on its footprint: a hull whose outline is round at the
-/// nose (-z) and square at the tail, a fin, two engines and a rear ramp
-/// down to the door pad.
-fn shuttle(m: &mut MeshData, s: &crate::level::Shuttle, y: f32) {
+/// Where the ramp hinges, relative to the shuttle's centre at floor level.
+pub const RAMP_HINGE: Vec3 = Vec3::new(0.0, 0.3, SHUTTLE_L as f32 / 2.0 - 0.12);
+
+/// The shuttle around its centre at floor level: a hull whose outline is
+/// round at the nose (-z) and square at the tail, a fin, two engines and an
+/// open hatch at the back.
+fn shuttle_hull(m: &mut MeshData) {
+    let (y, cx) = (0.0, 0.0);
     let half = SHUTTLE_W as f32 / 2.0 - 0.2;
-    let cx = s.x as f32 + SHUTTLE_W as f32 / 2.0;
-    let tail = (s.z + SHUTTLE_L) as f32 - 0.15;
-    let nose = s.z as f32 + 0.15 + half; // centre of the round nose
+    let tail = SHUTTLE_L as f32 / 2.0 - 0.15;
+    let nose = -SHUTTLE_L as f32 / 2.0 + 0.15 + half; // centre of the round nose
     // counter-clockwise like the props: along the nose from -x to +x, then back
     let mut outline: Vec<Vec2> = (0..=8)
         .map(|k| {
@@ -461,9 +465,12 @@ fn shuttle(m: &mut MeshData, s: &crate::level::Shuttle, y: f32) {
         m.block(Vec3::new(cx + side * 0.65, y + 0.55, tail + 0.08), Vec3::new(0.45, 0.35, 0.16), pal::WALL_TRIM); // engine
     }
     m.block(Vec3::new(cx, y + 0.55, tail + 0.01), Vec3::new(0.7, 0.5, 0.02), pal::SHUTTLE_GLASS); // open hatch
-    let (l, r) = (cx - 0.35, cx + 0.35);
-    let ramp = [Vec3::new(l, y + 0.3, tail), Vec3::new(r, y + 0.3, tail), Vec3::new(r, y + 0.05, tail + 0.6), Vec3::new(l, y + 0.05, tail + 0.6)];
-    m.quad(ramp, Vec3::new(0.0, 0.92, 0.38), HULL);
+}
+
+/// The ramp, hinged at the origin and reaching out along +z; it closes over
+/// the hatch when turned up.
+fn shuttle_ramp(m: &mut MeshData) {
+    m.cuboid(Vec3::new(-0.35, -0.02, 0.0), Vec3::new(0.35, 0.02, 0.62), HULL);
 }
 
 /// Pose state for a character, sampled at the stepped animation time.

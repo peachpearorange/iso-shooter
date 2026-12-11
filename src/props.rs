@@ -56,7 +56,7 @@ pub fn place(level: &Level) -> Vec<Prop> {
     keep_out.extend(file.elevators.iter().flat_map(|(a, b)| [a, b]).map(|s| (s.floor, Vec2::new(s.x, s.z))));
     keep_out.extend(file.enemies.iter().map(|s| (s.floor, Vec2::new(s.x, s.z))));
     if let Some(s) = file.shuttle {
-        keep_out.extend([s.door(), s.arrival()].iter().map(|d| (d.floor, Vec2::new(d.x, d.z))));
+        keep_out.extend([s.entry(), s.door(), s.outside()].iter().map(|d| (d.floor, Vec2::new(d.x, d.z))));
     }
 
     let mut props = vec![];

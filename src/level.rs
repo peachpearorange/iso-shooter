@@ -62,7 +62,8 @@ impl Room {
 }
 
 /// A parked shuttle: it covers SHUTTLE_W x SHUTTLE_L tiles from (x, z), nose
-/// towards -z, with its door pad on the tile behind its middle.
+/// towards -z. Its ramp comes down onto the tile behind its middle, and the
+/// tile just inside, at the middle of its tail, can be walked into.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct Shuttle {
     pub floor: usize,
@@ -71,18 +72,30 @@ pub struct Shuttle {
 }
 
 impl Shuttle {
+    /// The solid part: the footprint except the walk-in tile.
     pub fn covers(&self, f: usize, x: i32, z: i32) -> bool {
-        f == self.floor && x >= self.x && x < self.x + SHUTTLE_W && z >= self.z && z < self.z + SHUTTLE_L
+        let inside = f == self.floor && x >= self.x && x < self.x + SHUTTLE_W && z >= self.z && z < self.z + SHUTTLE_L;
+        inside && (x, z) != (self.x + SHUTTLE_W / 2, self.z + SHUTTLE_L - 1)
     }
 
+    /// The walk-in tile inside the tail.
+    pub fn entry(&self) -> Spot {
+        Spot { floor: self.floor, x: self.x as f32 + SHUTTLE_W as f32 / 2.0, z: (self.z + SHUTTLE_L) as f32 - 0.5 }
+    }
+
+    /// The tile the ramp comes down onto.
     pub fn door(&self) -> Spot {
-        Spot { floor: self.floor, x: self.x as f32 + SHUTTLE_W as f32 / 2.0, z: (self.z + SHUTTLE_L) as f32 + 0.5 }
+        Spot { z: self.entry().z + 1.0, ..self.entry() }
     }
 
-    /// Where a traveller steps out: the tile past the door.
-    pub fn arrival(&self) -> Spot {
-        let d = self.door();
-        Spot { z: d.z + 1.0, ..d }
+    /// The tile past the ramp: where a new arrival's checkpoint is.
+    pub fn outside(&self) -> Spot {
+        Spot { z: self.entry().z + 2.0, ..self.entry() }
+    }
+
+    /// Centre of the footprint at floor level.
+    pub fn centre(&self) -> Vec3 {
+        Vec3::new(self.x as f32 + SHUTTLE_W as f32 / 2.0, floor_y(self.floor), self.z as f32 + SHUTTLE_L as f32 / 2.0)
     }
 }
 

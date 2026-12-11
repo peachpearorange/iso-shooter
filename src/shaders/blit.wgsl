@@ -7,7 +7,7 @@ struct Params {
     to_linear: f32,
     frac: vec2<f32>,
     size: vec2<f32>, // low-res image size
-    space: vec4<f32>,
+    space: vec4<f32>, // rgb, star scroll in texels
     star: vec4<f32>, // rgb, density
 };
 
@@ -31,8 +31,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let low = textureLoad(low_tex, src, 0);
     var c = low.rgb;
     if (low.a < 0.5) {
-        // space: stars fixed to the screen, so they never crawl
-        let cell = floor(local);
+        // space: stars fixed to the screen, so they never crawl;
+        // space.w scrolls them left whole texels during shuttle flight
+        let cell = floor(local) + vec2<f32>(p.space.w, 0.0);
         let h = fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.5453);
         c = select(p.space.rgb, p.star.rgb * (0.5 + 0.5 * fract(h * 97.0)), h < p.star.w);
     }

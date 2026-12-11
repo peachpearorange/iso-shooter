@@ -103,7 +103,10 @@ pub const AMMO_PICKUP: [u32; 2] = [30, 3];
 pub const ENEMY_SHOT_RADIUS: f32 = 0.25;
 
 // Enemies
-pub const PERCEIVE_RADIUS: f32 = 12.0;
+pub const PERCEIVE_RADIUS: f32 = 12.0; // how far enemies see, given a clear line
+pub const ENEMY_MEMORY: f32 = 5.0; // seconds an enemy keeps heading for where it last saw or heard the player
+pub const NOISE_SHOT: f32 = 9.0; // enemies on the floor within this hear a blaster shot or bomb throw, through walls
+pub const NOISE_BLAST: f32 = 14.0; // ... and an explosion
 pub const CHARGER_RADIUS: f32 = 0.4;
 pub const CHARGER_HEALTH: i32 = 4;
 pub const CHARGER_SPEED: f32 = 4.0;
@@ -145,6 +148,11 @@ pub const WHEEL_RADIUS: f32 = 50.0;
 // Shuttles: footprint in tiles (width along x, length along z)
 pub const SHUTTLE_W: i32 = 3;
 pub const SHUTTLE_L: i32 = 5;
+pub const SHUTTLE_DOOR_SECS: f32 = 0.6; // the ramp closing behind you, or opening when you arrive
+pub const FLIGHT_SECS: f32 = 3.0; // the trip through space
+pub const FLIGHT_STAR_SPEED: f32 = 160.0; // low-res pixels per second the stars stream past
+pub const FLIGHT_BOB: f32 = 0.06; // how far the shuttle rises and falls in flight
+pub const RAMP_OPEN: f32 = 0.38; // ramp angle below level when down (radians)
 
 // Station generator
 pub const GEN_MIN_LEAF: i32 = 8; // space splits never leave a part narrower than this

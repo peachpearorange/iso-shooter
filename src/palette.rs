@@ -38,7 +38,6 @@ pub const LEAF_DARK: [f32; 3] = rgb(0x3a8a3f);
 pub const SHUTTLE_HULL: [f32; 3] = rgb(0xdfe4ea);
 pub const SHUTTLE_STRIPE: [f32; 3] = rgb(0xe06a2c);
 pub const SHUTTLE_GLASS: [f32; 3] = rgb(0x1e2a3c);
-pub const SHUTTLE_PAD: [f32; 3] = rgb(0xffb000);
 pub const MOVE_MARK: [f32; 3] = rgb(0xffa830);
 pub const MOVE_MARK_FULL: [f32; 3] = rgb(0x4dff6a);
 pub const AIM_LINE: [f32; 3] = rgb(0xffffff);

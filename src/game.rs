@@ -76,6 +76,9 @@ struct Enemy {
     timer: f32,
     hit_t: f32,
     dash_hit: bool, // already hit by the current dash
+    /// Where the player was last seen or heard, and how long until the enemy gives up on it.
+    goal: Option<Vec2>,
+    memory: f32,
 }
 
 struct Shot {
@@ -119,8 +122,21 @@ pub struct Game {
     debris: Vec<(Vec3, Vec3, f32, f32)>, // position, velocity, age, floor height it lands on
     rng: u32,
     pub time: f32,
-    /// Set when the player steps onto the shuttle door.
+    /// Set once the shuttle door has closed behind the player.
     pub travel: bool,
+    pub phase: Phase,
+    /// Walking into the shuttle boards it only after the player has been
+    /// outside it (so arriving doesn't board straight away).
+    shuttle_armed: bool,
+}
+
+/// Normal play, or the world held still while the shuttle ramp closes
+/// behind the player or opens to let them out (seconds so far).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    Play,
+    Boarding(f32),
+    Arriving(f32),
 }
 
 pub struct Draw {
@@ -129,6 +145,12 @@ pub struct Draw {
     pub depth: f32, // floors below the current one
     pub unlit: bool,
     pub flash: bool, // drawn white: just hit
+}
+
+/// The shuttle hull and its ramp (0 down, 1 shut), placed by `root`.
+pub fn shuttle_parts(m: &Models, root: Mat4, closed: f32) -> [(MeshId, Mat4); 2] {
+    let angle = RAMP_OPEN + (-std::f32::consts::FRAC_PI_2 - RAMP_OPEN) * closed;
+    [(m.shuttle, root), (m.ramp, root * Mat4::from_translation(models::RAMP_HINGE) * Mat4::from_rotation_x(angle))]
 }
 
 fn face(dir: Vec2) -> Quat {
@@ -163,6 +185,8 @@ impl Game {
                 timer: DRONE_FIRE_INTERVAL,
                 hit_t: 0.0,
                 dash_hit: false,
+                goal: None,
+                memory: 0.0,
             })
             .collect();
         let crates = level.props.iter().enumerate().filter(|(_, p)| p.breakable()).map(|(i, p)| ((p.floor, p.x, p.z), i)).collect();
@@ -199,6 +223,8 @@ impl Game {
             rng: 0x2545_F491,
             time: 0.0,
             travel: false,
+            phase: Phase::Play,
+            shuttle_armed: true,
         }
     }
 
@@ -228,6 +254,19 @@ impl Game {
 
     pub fn update(&mut self, dt: f32, input: &Input) {
         self.time += dt;
+        match self.phase {
+            Phase::Boarding(t) => {
+                self.phase = Phase::Boarding(t + dt);
+                self.travel = t + dt >= SHUTTLE_DOOR_SECS;
+                return;
+            }
+            Phase::Arriving(t) if t + dt < SHUTTLE_DOOR_SECS => {
+                self.phase = Phase::Arriving(t + dt);
+                return;
+            }
+            Phase::Arriving(_) => self.phase = Phase::Play,
+            Phase::Play => {}
+        }
         self.update_player(dt, input);
         self.update_enemies(dt);
         self.update_shots(dt);
@@ -317,6 +356,8 @@ impl Game {
                     self.bombs.push(Bomb { from, to, t: 0.0, dur });
                 }
             }
+            let at = self.player.pos;
+            self.noise(at, NOISE_SHOT);
         }
 
         // elevators: stepping onto a pad moves you to the other end
@@ -340,9 +381,14 @@ impl Game {
             Some(_) => {}
             None => p.elevator_armed = true,
         }
-        // the shuttle door: the app moves the player to the next location
+        // walking into the shuttle boards it; the app flies on once the door shuts
         if let Some(s) = self.level.file.shuttle {
-            self.travel |= on(&s.door());
+            let e = s.entry();
+            let inside = e.floor == floor && here.x.floor() == e.x.floor() && here.y.floor() == e.z.floor();
+            if inside && self.shuttle_armed {
+                self.phase = Phase::Boarding(0.0);
+            }
+            self.shuttle_armed = !inside;
         }
         if let Some(c) = self.level.file.checkpoints.iter().find(|c| on(c)) {
             p.checkpoint = spot_pos(c);
@@ -375,24 +421,76 @@ impl Game {
         }
     }
 
+    /// Nothing solid (walls, fixed props, the shuttle, crates) between two
+    /// points on a floor, sampled every quarter tile.
+    fn clear_line(&self, floor: usize, a: Vec2, b: Vec2) -> bool {
+        let steps = (a.distance(b) * 4.0).ceil() as i32;
+        (1..steps).all(|k| {
+            let p = a.lerp(b, k as f32 / steps as f32);
+            !self.solid(floor, p.x.floor() as i32, p.y.floor() as i32)
+        })
+    }
+
+    /// Enemies on the floor of `at` within `radius` come to look.
+    fn noise(&mut self, at: Vec3, radius: f32) {
+        let f = self.level.floor_of(at.y);
+        for e in self.enemies.iter_mut().filter(|e| self.level.floor_of(e.pos.y) == f && e.pos.xz().distance(at.xz()) < radius) {
+            e.goal = Some(at.xz());
+            e.memory = ENEMY_MEMORY;
+        }
+    }
+
     fn update_enemies(&mut self, dt: f32) {
         let floor = self.current_floor();
         let pp = self.player.pos;
         let invulnerable = self.player.dash_t > 0.0;
+        let sees: Vec<bool> = self
+            .enemies
+            .iter()
+            .map(|e| {
+                self.level.floor_of(e.pos.y) == floor
+                    && !self.player.airborne
+                    && e.pos.xz().distance(pp.xz()) <= PERCEIVE_RADIUS
+                    && self.clear_line(floor, e.pos.xz(), pp.xz())
+            })
+            .collect();
         let mut damage = 0;
         let mut moved = vec![];
         for (i, e) in self.enemies.iter_mut().enumerate() {
             e.hit_t -= dt;
             e.moving = false;
-            let to = pp.xz() - e.pos.xz();
-            let dist = to.length();
+            e.timer -= dt;
             let ef = self.level.floor_of(e.pos.y);
-            if ef != floor || self.player.airborne || dist > PERCEIVE_RADIUS {
+            if sees[i] {
+                e.goal = Some(pp.xz());
+                e.memory = ENEMY_MEMORY;
+            } else {
+                // out of sight: head for where the player was, then give up
+                e.memory -= dt;
+                if let Some(g) = e.goal.filter(|&g| e.memory > 0.0 && g.distance(e.pos.xz()) > 0.5) {
+                    let dir = (g - e.pos.xz()).normalize();
+                    e.facing = dir;
+                    let speed = match e.kind {
+                        EnemyKind::Charger if e.state == ChargerState::Chase => CHARGER_SPEED,
+                        EnemyKind::Charger => 0.0,
+                        EnemyKind::Drone => DRONE_SPEED,
+                    };
+                    if e.kind == EnemyKind::Charger && e.state != ChargerState::Chase && e.timer <= 0.0 {
+                        e.state = ChargerState::Chase;
+                    }
+                    if speed > 0.0 {
+                        e.moving = true;
+                        moved.push((i, e.pos.xz() + dir * speed * dt, ef));
+                    }
+                } else {
+                    e.goal = None;
+                }
                 continue;
             }
+            let to = pp.xz() - e.pos.xz();
+            let dist = to.length();
             let dir = to / dist.max(1e-4);
             e.facing = dir;
-            e.timer -= dt;
             let step = match e.kind {
                 EnemyKind::Charger => match e.state {
                     ChargerState::Chase if dist < CHARGER_ATTACK_RANGE => {
@@ -469,14 +567,26 @@ impl Game {
         }
     }
 
-    /// The player arrives by shuttle, bringing health, bolts and weapons;
-    /// they step out past the door, which is also their checkpoint here.
+    /// The player arrives by shuttle, bringing health, bolts and weapons:
+    /// they start inside it while the ramp opens; their checkpoint is just
+    /// past the ramp.
     pub fn arrive(&mut self, from: &Player) {
-        let at = self.level.file.shuttle.map_or(self.player.pos, |s| spot_pos(&s.arrival()));
+        let Some(s) = self.level.file.shuttle else { return };
         let p = &mut self.player;
         (p.health, p.bolts, p.weapon, p.ammo) = (from.health, from.bolts, from.weapon, from.ammo);
-        (p.pos, p.checkpoint, p.vel_y, p.airborne, p.dash_t) = (at, at, 0.0, false, 0.0);
+        (p.pos, p.checkpoint, p.vel_y, p.airborne, p.dash_t) = (spot_pos(&s.entry()), spot_pos(&s.outside()), 0.0, false, 0.0);
         self.travel = false;
+        self.phase = Phase::Arriving(0.0);
+        self.shuttle_armed = false;
+    }
+
+    /// How far the shuttle ramp is closed, 0 (down) to 1 (shut).
+    pub fn ramp_closed(&self) -> f32 {
+        match self.phase {
+            Phase::Play => 0.0,
+            Phase::Boarding(t) => (t / SHUTTLE_DOOR_SECS).min(1.0),
+            Phase::Arriving(t) => 1.0 - (t / SHUTTLE_DOOR_SECS).min(1.0),
+        }
     }
 
     fn hurt_player(&mut self, damage: i32) {
@@ -565,6 +675,7 @@ impl Game {
         self.bombs.retain(|b| b.t < b.dur);
         for at in landed {
             self.explosions.push((at, 0.0));
+            self.noise(at, NOISE_BLAST);
             let f = self.level.floor_of(at.y);
             for e in self.enemies.iter_mut().filter(|e| self.level.floor_of(e.pos.y) == f) {
                 if e.pos.xz().distance(at.xz()) < BOMB_BLAST_RADIUS + enemy_radius(e.kind) {
@@ -664,11 +775,20 @@ impl Game {
         let mut pose = models::pose(m.player.len(), false, &pin);
         models::player_arms(&mut pose);
         let root = Mat4::from_rotation_translation(face(p.facing), p.pos);
-        for (part, w) in m.player.iter().zip(models::rig_world(&m.player, root, &pose)) {
+        let shown = self.phase == Phase::Play;
+        for (part, w) in m.player.iter().zip(models::rig_world(&m.player, root, &pose)).filter(|_| shown) {
             out.push(flashed(part.mesh, w, p.hit_t));
         }
-        shadow(&mut out, p.pos, PLAYER_RADIUS * 1.2);
-        if !p.airborne {
+        if shown {
+            shadow(&mut out, p.pos, PLAYER_RADIUS * 1.2);
+        }
+        if let Some(s) = self.level.file.shuttle.filter(|s| s.floor <= cur) {
+            let depth = (cur - s.floor) as f32;
+            for (mesh, model) in shuttle_parts(m, Mat4::from_translation(s.centre()), self.ramp_closed()) {
+                out.push(Draw { mesh, model, depth, unlit: false, flash: false });
+            }
+        }
+        if shown && !p.airborne {
             let amount = p.move_dir.length();
             if amount > 0.0 {
                 let dir = p.move_dir / amount;
@@ -730,5 +850,6 @@ impl Game {
         out
     }
 }
+
 
 

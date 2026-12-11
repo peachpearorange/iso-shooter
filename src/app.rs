@@ -4,7 +4,7 @@ use crate::controls::{self, Button, Touches};
 use crate::game::{self, Game, WEAPONS};
 use crate::tuning::*;
 use crate::{camera, hud, level, models, render, station_gen};
-use glam::{UVec2, Vec2, Vec3Swizzles};
+use glam::{Mat4, UVec2, Vec2, Vec3, Vec3Swizzles};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -59,6 +59,8 @@ struct App {
     wheel: Option<usize>,
     wheel_by_touch: bool,
     wheel_armed: bool,
+    /// Shuttle flight between locations: seconds flown while Some.
+    flight: Option<f32>,
 }
 
 pub fn run(event_loop: EventLoop<()>) {
@@ -86,6 +88,7 @@ pub fn run(event_loop: EventLoop<()>) {
         wheel: None,
         wheel_by_touch: false,
         wheel_armed: false,
+        flight: None,
     };
     event_loop.run_app(&mut app).expect("run");
 }
@@ -137,8 +140,13 @@ impl App {
         let (size, _, _) = self.fit();
         let sizef = size.as_vec2();
 
-        // weapon wheel: Tab held on desktop, the WPN button on touch
-        if (pressed.contains(&KeyCode::Tab) || tapped(Button::Weapons)) && self.wheel.is_none() {
+        if let Some(t) = &mut self.flight {
+            *t += dt;
+            if *t >= FLIGHT_SECS {
+                self.flight = None;
+                self.camera.update(dt, self.game.player.pos);
+            }
+        } else if (pressed.contains(&KeyCode::Tab) || tapped(Button::Weapons)) && self.wheel.is_none() {
             self.wheel = Some(self.game.player.weapon as usize);
             self.wheel_by_touch = tapped(Button::Weapons);
         }
@@ -187,19 +195,32 @@ impl App {
             self.game.update(dt, &input);
             if self.game.travel {
                 self.travel();
+                self.flight = Some(0.0);
             }
-            self.camera.update(dt, self.game.player.pos);
+            let target = if self.flight.is_some() { Vec3::ZERO } else { self.game.player.pos };
+            self.camera.update(dt, target);
         }
 
         self.hud.draw(size, &self.game, self.wheel, &self.touches);
-        let draws = self.game.draws(&self.models);
+        let (draws, star_scroll) = match self.flight {
+            // the shuttle alone in space, nose toward screen right, stars streaming past
+            Some(t) => {
+                let ahead = self.camera.ground_axes().0;
+                let root = Mat4::from_translation(Vec3::Y * FLIGHT_BOB * (t * std::f32::consts::TAU).sin())
+                    * Mat4::from_rotation_y((-ahead.x).atan2(-ahead.y));
+                let draws = game::shuttle_parts(&self.models, root, 1.0)
+                    .map(|(mesh, model)| game::Draw { mesh, model, depth: 0.0, unlit: false, flash: false });
+                (Vec::from(draws), (t * FLIGHT_STAR_SPEED).floor())
+            }
+            None => (self.game.draws(&self.models), 0.0),
+        };
         let window = self.window.as_ref().map(|w| w.inner_size());
         if let (Some(r), Some(s)) = (&mut self.renderer, window.filter(|s| s.width > 0 && s.height > 0)) {
             // keep the renderer at the size the HUD and camera were laid out for
             if r.size() != (s.width, s.height) {
                 r.resize(s.width, s.height);
             }
-            r.render(&self.camera.frame(sizef), &draws, &self.hud.pixels);
+            r.render(&self.camera.frame(sizef), &draws, &self.hud.pixels, star_scroll);
         }
     }
 }

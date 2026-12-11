@@ -88,7 +88,9 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Weapon name and ammo are drawn at 2x.
 
 ## Enemies
-- Perception: same floor and within 12 units; no line-of-sight test.
+- Sight: an enemy sees the player when on the same floor, within 12 units, the player isn't airborne, and a straight line between them (sampled every quarter tile) crosses no wall, prop or shuttle.
+- While it sees the player it chases and attacks as before. Out of sight it walks (drones fly) to where it last saw or heard the player, without attacking, and gives up after 5 s or on getting there; then it stands still.
+- Noise: firing the blaster or throwing a bomb alerts enemies on the same floor within 9 units, through walls; an explosion alerts within 14. Alerted enemies head for where the noise came from. Footsteps and dashing are silent.
 - Enemies move straight at or away from the player (no pathfinding) and treat void tiles as walls; they don't push each other apart.
 - Charger: 4 HP, 4 u/s; inside 1.3 units it stops, winds up for 0.5 s (leans back, raises arms), hits if the player is within 1.6, then recovers for 0.6 s.
 - Drone: 3 HP, hovers 1.3 above the floor, keeps between 5 and 7 units away, fires a 5 u/s shot every 1.6 s.
@@ -112,7 +114,10 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 ## World and shuttles
 - Three locations linked in a ring by shuttles: two generated stations (seed 1: 64x52, 3 floors; seed 7: 76x44, 2 floors), then the original hand-made station (given a shuttle in its hall). Each shuttle flies to the next; the game starts in the first.
 - A location is built the first time you arrive (a pause of a couple of seconds) and kept as you left it: killed enemies and broken crates stay. Health, bolts, weapon and ammo travel with you.
-- Shuttle: 3x5 tiles, solid, nose to -z, swept hull (skids, orange stripe, dark window band, sloped roof) with a fin, two engines and a rear ramp to an amber door pad. Stepping on the pad travels; you arrive on the tile past the destination's door pad, which becomes your checkpoint.
+- Shuttle: 3x5 tiles, solid, nose to -z, swept hull (skids, orange stripe, dark window band, sloped roof) with a fin, two engines and a rear ramp that hinges down from the hatch.
+- Boarding: walk up the ramp into the middle of the rear tile. The player disappears inside and the ramp swings shut over 0.6 s; the next location then loads (the first visit pauses here).
+- Flight: 3 s of the shuttle alone in space, nose toward screen right at the current camera angle, bobbing 0.06 up and down once a second, while the stars scroll left 160 low-res px/s in whole pixels. Input is ignored.
+- Arrival: the destination shuttle's ramp opens over 0.6 s, then you appear in its rear tile and walk out; the spot two tiles behind the ramp becomes your checkpoint. Its ramp won't take you back until you've stepped off the boarding tile once.
 
 ## Station generator
 - Each floor's area is split in two along its longer side (cut at least 8 from each end) until no part is longer than 16; each part gets a room inset 1-2 tiles; the two closest rooms across every split are joined by a 2-wide L corridor, so each floor is connected.

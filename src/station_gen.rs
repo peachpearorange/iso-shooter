@@ -167,7 +167,7 @@ pub fn station(p: &Params) -> LevelFile {
     };
     let hr = rooms[hangar].1;
     let shuttle = Shuttle { floor: 0, x: hr.centre().0 - SHUTTLE_W / 2, z: hr.z0 + 1 };
-    let arrival = shuttle.arrival();
+    let arrival = shuttle.outside();
     let mut taken: HashSet<(usize, i32, i32)> = HashSet::new(); // tiles pads and spawns can't use
     for x in shuttle.x - 1..=shuttle.x + SHUTTLE_W {
         for z in shuttle.z - 1..=shuttle.z + SHUTTLE_L + 2 {
