@@ -118,10 +118,12 @@ impl Hud {
             self.rect(4 + i * 9, 4, 7, 7, pal::HUD_HEALTH, i < p.health);
         }
         let ammo = p.ammo[p.weapon as usize].to_string();
-        self.text(4, 14, p.weapon.name(), pal::HUD_TEXT);
-        self.text(4 + text_width(p.weapon.name()) + 4, 14, &ammo, pal::HUD_TEXT);
+        let k = WEAPON_TEXT_SCALE;
+        self.text_scaled(4, 14, p.weapon.name(), pal::HUD_TEXT, k);
+        self.text_scaled(4 + (text_width(p.weapon.name()) + 4) * k, 14, &ammo, pal::HUD_TEXT, k);
         let n = p.bolts.to_string();
-        let x = size.x as i32 - 4 - text_width(&n);
+        let right = if touches.seen { TOUCH_RIGHT_INSET as i32 } else { 4 };
+        let x = size.x as i32 - right - text_width(&n);
         self.text(x, 4, &n, pal::HUD_TEXT);
         self.rect(x - 8, 4, 5, 5, pal::BOLT, true);
 

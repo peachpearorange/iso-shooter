@@ -21,9 +21,9 @@ pub fn buttons(size: Vec2) -> [(Button, &'static str, Vec2); 5] {
     [
         (Button::RotateLeft, "<", Vec2::new(size.x / 2.0 - BUTTON_SIZE - 3.0, 4.0)),
         (Button::RotateRight, ">", Vec2::new(size.x / 2.0 + 3.0, 4.0)),
-        (Button::Weapons, "WPN", Vec2::new(size.x - BUTTON_SIZE - 4.0, 18.0)),
-        (Button::Wrench, "HIT", Vec2::new(size.x - BUTTON_SIZE - 4.0, size.y - 2.0 * BUTTON_SIZE - 12.0)),
-        (Button::Dash, "DASH", Vec2::new(size.x - BUTTON_SIZE - 4.0, size.y - BUTTON_SIZE - 8.0)),
+        (Button::Weapons, "WPN", Vec2::new(size.x - BUTTON_SIZE - TOUCH_RIGHT_INSET, 18.0)),
+        (Button::Wrench, "HIT", Vec2::new(size.x - BUTTON_SIZE - TOUCH_RIGHT_INSET, size.y - 2.0 * BUTTON_SIZE - 12.0)),
+        (Button::Dash, "DASH", Vec2::new(size.x - BUTTON_SIZE - TOUCH_RIGHT_INSET, size.y - BUTTON_SIZE - 8.0)),
     ]
 }
 

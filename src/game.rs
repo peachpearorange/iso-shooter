@@ -437,13 +437,19 @@ impl Game {
         let pp = self.player.pos;
         let invulnerable = self.player.dash_t > 0.0 || self.player.airborne;
         let mut player_hits = 0;
+        let mut crate_hits = vec![];
         let mut shots = std::mem::take(&mut self.shots);
         shots.retain_mut(|s| {
             let step = s.vel * dt;
             s.pos += Vec3::new(step.x, 0.0, step.y);
             s.range -= step.length();
             let sf = self.level.floor_of(s.pos.y);
-            if s.range <= 0.0 || self.solid(sf, s.pos.x.floor() as i32, s.pos.z.floor() as i32) {
+            let tile = (sf, s.pos.x.floor() as i32, s.pos.z.floor() as i32);
+            if s.from_player && self.crates.contains_key(&tile) {
+                crate_hits.push(tile);
+                return false;
+            }
+            if s.range <= 0.0 || self.solid(tile.0, tile.1, tile.2) {
                 return false;
             }
             if s.from_player {
@@ -464,6 +470,9 @@ impl Game {
             true
         });
         self.shots = shots;
+        for c in crate_hits {
+            self.break_crate(c);
+        }
         self.player.health -= player_hits;
         self.remove_dead();
     }
@@ -631,3 +640,4 @@ impl Game {
         out
     }
 }
+

@@ -53,7 +53,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Crate stacks are 1-3 high, taller where more walls surround the tile; each crate is smaller and twisted a little.
 - All props are swept profiles: crates (frame bands, recessed planks, corner boards), barrels (hoops, recessed lid), tanks (foot ring, band, dome), terminals (plinth flaring to a desk, screen on top), machinery (louvred sides, corner posts).
 - Every prop blocks movement and shots for its whole tile.
-- Crates break all at once from one wrench hit or a blast within range; blaster shots don't break them.
+- Crates break all at once from one wrench hit, one player blaster shot, or a blast within range; enemy shots don't break them.
 - A broken crate drops 4 bolts, or (50%) an ammo pickup for a random weapon.
 
 ## Player
@@ -84,7 +84,8 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Left half: floating move stick (origin where the thumb lands); speed rises linearly with thumb distance, full at the stick edge.
 - Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (50 low-res px) the weapon fires at its normal rate.
 - A stick-aimed bomb lands 5 units away in the aim direction.
-- Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; HIT (wrench) and DASH at the bottom right.
+- Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; HIT (wrench) and DASH at the bottom right. Right-edge controls (and the bolt counter, on touch) sit 40 low-res px in from the edge to clear the Android navigation bar.
+- Weapon name and ammo are drawn at 2x.
 
 ## Enemies
 - Perception: same floor and within 12 units; no line-of-sight test.
