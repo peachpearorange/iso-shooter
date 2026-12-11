@@ -2,6 +2,7 @@ mod app;
 mod camera;
 mod controls;
 mod game;
+mod station_gen;
 mod hud;
 mod level;
 mod mesh;

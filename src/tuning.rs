@@ -5,7 +5,7 @@
 pub const LOW_W: u32 = 480;
 pub const LOW_H: u32 = 270;
 pub const MARGIN: u32 = 1;
-pub const TEXELS_PER_UNIT: f32 = 28.0;
+pub const TEXELS_PER_UNIT: f32 = 32.0;
 pub const CAMERA_PITCH_DEG: f32 = 30.0;
 pub const CAMERA_YAW_DEG: f32 = 45.0;
 pub const CAMERA_DISTANCE: f32 = 60.0;
@@ -37,7 +37,20 @@ pub const WINDOW_CHANCE: f32 = 0.35; // per bay that has space behind it
 // Props
 pub const PROP_CORNER_CHANCE: f32 = 0.6;
 pub const PROP_WALL_CHANCE: f32 = 0.12;
-pub const PROP_WEIGHTS: [f32; 5] = [0.4, 0.2, 0.12, 0.12, 0.16]; // crates, barrels, tank, terminal, machine
+// prop kinds in weight order: crates, barrels, tank, terminal, machine, locker, planter
+pub const PROP_WEIGHTS: [f32; 7] = [0.4, 0.2, 0.12, 0.12, 0.16, 0.0, 0.0]; // outside any room (hand-made levels)
+/// Per room theme (Storage, Engineering, Control, Quarters, Hydroponics, Hangar):
+/// wall-chance multiplier, chance of a prop on an open tile away from walls, kind weights.
+pub const THEME_PROPS: [(f32, f32, [f32; 7]); 6] = [
+    (1.5, 0.08, [0.7, 0.25, 0.05, 0.0, 0.0, 0.0, 0.0]),
+    (1.2, 0.03, [0.1, 0.2, 0.25, 0.05, 0.4, 0.0, 0.0]),
+    (1.0, 0.0, [0.05, 0.0, 0.0, 0.7, 0.15, 0.1, 0.0]),
+    (1.0, 0.0, [0.15, 0.0, 0.0, 0.05, 0.0, 0.6, 0.2]),
+    (1.3, 0.1, [0.1, 0.1, 0.05, 0.0, 0.0, 0.0, 0.75]),
+    (0.8, 0.0, [0.45, 0.3, 0.2, 0.0, 0.05, 0.0, 0.0]),
+];
+/// Odds of each theme for a generated room that isn't the hangar (Storage..Hydroponics).
+pub const THEME_WEIGHTS: [f32; 5] = [0.3, 0.25, 0.15, 0.15, 0.15];
 pub const PROP_KEEP_OUT: f32 = 1.6; // from spawns, pads, doors
 pub const CRATE_SIZE: f32 = 0.8;
 pub const CRATE_SHRINK: f32 = 0.12; // each crate up the stack is this much smaller
@@ -50,6 +63,10 @@ pub const BARREL_SPREAD: f32 = 0.2;
 pub const TANK_RADIUS: f32 = 0.3;
 pub const TERMINAL_HALF: f32 = 0.25;
 pub const MACHINE_HALF: f32 = 0.4;
+pub const LOCKER_HALF: f32 = 0.3;
+pub const LOCKER_PANELS: usize = 3;
+pub const PLANTER_HALF: f32 = 0.42;
+pub const PLANTER_LEAVES: u32 = 5;
 pub const MACHINE_PANELS: usize = 4;
 
 // Player
@@ -124,6 +141,23 @@ pub const WEAPON_TEXT_SCALE: i32 = 2; // weapon name and ammo
 pub const BUTTON_TEXT_SCALE: i32 = 2; // button labels drawn at this many pixels per font pixel
 pub const STICK_KNOB_RADIUS: f32 = 8.0;
 pub const WHEEL_RADIUS: f32 = 50.0;
+
+// Shuttles: footprint in tiles (width along x, length along z)
+pub const SHUTTLE_W: i32 = 3;
+pub const SHUTTLE_L: i32 = 5;
+
+// Station generator
+pub const GEN_MIN_LEAF: i32 = 8; // space splits never leave a part narrower than this
+pub const GEN_MAX_LEAF: i32 = 16; // parts longer than this are split again
+pub const GEN_ROOM_MARGIN: i32 = 2; // up to this much void is left around a room inside its part
+pub const GEN_CORRIDOR_WIDTH: i32 = 2;
+pub const GEN_UPPER_SHRINK: f32 = 0.18; // each floor up loses this fraction of the width and depth on each side
+pub const GEN_ELEVATORS: usize = 2; // pairs between each floor and the next
+pub const GEN_SHAFT_CHANCE: f32 = 0.35; // an upper room gets a drop shaft to the floor below
+pub const GEN_ENEMY_AREA: f32 = 45.0; // floor tiles per enemy, on average
+pub const GEN_ENEMY_CLEAR: f32 = 9.0; // no enemies this close to the arrival point
+pub const GEN_DRONE_CHANCE: f32 = 0.4;
+pub const GEN_CHECKPOINT_CHANCE: f32 = 0.2; // a room gets a checkpoint pad
 
 // Feedback visuals
 pub const MOVE_MARK_LEN: f32 = 0.6; // floor bar at full walk speed, starting at the player's edge

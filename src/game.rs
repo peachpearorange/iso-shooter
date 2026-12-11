@@ -119,6 +119,8 @@ pub struct Game {
     debris: Vec<(Vec3, Vec3, f32, f32)>, // position, velocity, age, floor height it lands on
     rng: u32,
     pub time: f32,
+    /// Set when the player steps onto the shuttle door.
+    pub travel: bool,
 }
 
 pub struct Draw {
@@ -196,6 +198,7 @@ impl Game {
             crates,
             rng: 0x2545_F491,
             time: 0.0,
+            travel: false,
         }
     }
 
@@ -337,6 +340,10 @@ impl Game {
             Some(_) => {}
             None => p.elevator_armed = true,
         }
+        // the shuttle door: the app moves the player to the next location
+        if let Some(s) = self.level.file.shuttle {
+            self.travel |= on(&s.door());
+        }
         if let Some(c) = self.level.file.checkpoints.iter().find(|c| on(c)) {
             p.checkpoint = spot_pos(c);
         }
@@ -460,6 +467,16 @@ impl Game {
         for c in hit {
             self.break_crate(c);
         }
+    }
+
+    /// The player arrives by shuttle, bringing health, bolts and weapons;
+    /// they step out past the door, which is also their checkpoint here.
+    pub fn arrive(&mut self, from: &Player) {
+        let at = self.level.file.shuttle.map_or(self.player.pos, |s| spot_pos(&s.arrival()));
+        let p = &mut self.player;
+        (p.health, p.bolts, p.weapon, p.ammo) = (from.health, from.bolts, from.weapon, from.ammo);
+        (p.pos, p.checkpoint, p.vel_y, p.airborne, p.dash_t) = (at, at, 0.0, false, 0.0);
+        self.travel = false;
     }
 
     fn hurt_player(&mut self, damage: i32) {

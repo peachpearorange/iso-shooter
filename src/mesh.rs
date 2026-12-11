@@ -233,12 +233,15 @@ impl MeshData {
     }
 
     /// Bake ambient occlusion: the fraction of short hemisphere rays from
-    /// each vertex that hit this mesh or the `extra` triangles.
+    /// each vertex that hit this mesh.
     pub fn bake_ao(self) -> MeshData {
-        self.bake_ao_with(&[])
+        self.bake_ao_with(&[], None)
     }
 
-    pub fn bake_ao_with(mut self, extra: &[[Vec3; 3]]) -> MeshData {
+    /// Bake against this mesh plus the `extra` triangles. Vertices that
+    /// `known` also has (same position and normal) take its value instead.
+    /// The work is split across the CPU's threads.
+    pub fn bake_ao_with(mut self, extra: &[[Vec3; 3]], known: Option<&MeshData>) -> MeshData {
         let mut tris = self.triangles();
         tris.extend_from_slice(extra);
         let cell = |p: Vec3| (p / AO_RADIUS).floor().as_ivec3();
@@ -255,17 +258,7 @@ impl MeshData {
         }
         let dirs = hemisphere_dirs(AO_RAYS);
         let bounds: Vec<(Vec3, Vec3)> = tris.iter().map(|t| (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]))).collect();
-        let mut near: Vec<u32> = vec![];
-        // vertices of neighbouring faces repeat; bake each (position, normal) once
-        let mut done: HashMap<[i32; 6], f32> = HashMap::new();
-        for v in &mut self.verts {
-            let key = [v.pos[0], v.pos[1], v.pos[2], v.normal[0], v.normal[1], v.normal[2]].map(|c| (c * 1000.0).round() as i32);
-            if let Some(&ao) = done.get(&key) {
-                v.ao = ao;
-                continue;
-            }
-            let n = Vec3::from(v.normal);
-            let o = Vec3::from(v.pos) + n * 1e-3;
+        let occlusion = |o: Vec3, n: Vec3, near: &mut Vec<u32>| {
             let (lo, hi) = (cell(o - AO_RADIUS), cell(o + AO_RADIUS));
             near.clear();
             for x in lo.x..=hi.x {
@@ -289,8 +282,39 @@ impl MeshData {
                     near.iter().any(|&ti| ray_tri(o, dir, &tris[ti as usize]))
                 })
                 .count();
-            v.ao = 1.0 - AO_STRENGTH * hits as f32 / dirs.len() as f32;
-            done.insert(key, v.ao);
+            1.0 - AO_STRENGTH * hits as f32 / dirs.len() as f32
+        };
+
+        // vertices of neighbouring faces repeat; bake each (position, normal) once
+        let key = |v: &Vertex| [v.pos[0], v.pos[1], v.pos[2], v.normal[0], v.normal[1], v.normal[2]].map(|c| (c * 1000.0).round() as i32);
+        let mut done: HashMap<[i32; 6], f32> = known.map_or_else(HashMap::new, |k| k.verts.iter().map(|v| (key(v), v.ao)).collect());
+        let mut todo: Vec<([i32; 6], Vec3, Vec3)> = vec![];
+        let mut queued = std::collections::HashSet::new();
+        for v in &self.verts {
+            let k = key(v);
+            if !done.contains_key(&k) && queued.insert(k) {
+                let n = Vec3::from(v.normal);
+                todo.push((k, Vec3::from(v.pos) + n * 1e-3, n));
+            }
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let chunk = todo.len().div_ceil(threads).max(1);
+        let baked: Vec<f32> = std::thread::scope(|s| {
+            let jobs: Vec<_> = todo
+                .chunks(chunk)
+                .map(|c| {
+                    let occlusion = &occlusion;
+                    s.spawn(move || {
+                        let mut near = vec![];
+                        c.iter().map(|&(_, o, n)| occlusion(o, n, &mut near)).collect::<Vec<f32>>()
+                    })
+                })
+                .collect();
+            jobs.into_iter().flat_map(|j| j.join().expect("ao thread")).collect()
+        });
+        done.extend(todo.iter().map(|t| t.0).zip(baked));
+        for v in &mut self.verts {
+            v.ao = done[&key(v)];
         }
         self
     }

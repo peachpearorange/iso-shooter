@@ -81,6 +81,14 @@ fn low_texture(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureForma
     })
 }
 
+fn mesh_buffers(device: &wgpu::Device, meshes: &MeshStore) -> (wgpu::Buffer, wgpu::Buffer) {
+    let buf = |contents, usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage });
+    (
+        buf(bytemuck::cast_slice(&meshes.verts), wgpu::BufferUsages::VERTEX),
+        buf(bytemuck::cast_slice(&meshes.indices), wgpu::BufferUsages::INDEX),
+    )
+}
+
 fn fullscreen_pipeline(device: &wgpu::Device, src: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
@@ -148,16 +156,7 @@ impl Renderer {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
 
-        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&meshes.verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&meshes.indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let (vbuf, ibuf) = mesh_buffers(&device, meshes);
         let uniform = |size| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
@@ -247,6 +246,11 @@ impl Renderer {
                 self.targets = targets(&self.device, &self.blit_pipe, &self.blit_params, size);
             }
         }
+    }
+
+    /// Upload the mesh store again after meshes were added to it.
+    pub fn upload(&mut self, meshes: &MeshStore) {
+        (self.vbuf, self.ibuf) = mesh_buffers(&self.device, meshes);
     }
 
     pub fn size(&self) -> (u32, u32) {

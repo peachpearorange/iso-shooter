@@ -1,5 +1,6 @@
-//! Environmental props (crate stacks, barrels): where they go and their
-//! geometry. Placement is a seeded rule over the tile grid, not hand-placed.
+//! Environmental props (crate stacks, barrels, lockers, planters...): where
+//! they go and their geometry. Placement is a seeded rule over the tile grid,
+//! weighted by the theme of the room a tile is in, not hand-placed.
 
 use crate::level::{Level, Tile};
 use crate::mesh::{Look, MeshData, Pattern, Profile};
@@ -14,6 +15,8 @@ pub enum Kind {
     Tank,
     Terminal,
     Machine,
+    Locker,
+    Planter,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,19 +55,32 @@ pub fn place(level: &Level) -> Vec<Prop> {
     keep_out.extend(file.checkpoints.iter().map(|s| (s.floor, Vec2::new(s.x, s.z))));
     keep_out.extend(file.elevators.iter().flat_map(|(a, b)| [a, b]).map(|s| (s.floor, Vec2::new(s.x, s.z))));
     keep_out.extend(file.enemies.iter().map(|s| (s.floor, Vec2::new(s.x, s.z))));
+    if let Some(s) = file.shuttle {
+        keep_out.extend([s.door(), s.arrival()].iter().map(|d| (d.floor, Vec2::new(d.x, d.z))));
+    }
 
     let mut props = vec![];
     for f in 0..level.floors.len() {
-        let mut blocked = std::collections::HashSet::new();
+        // the shuttle blocks walking, so props mustn't seal it off either
+        let mut blocked: std::collections::HashSet<(i32, i32)> = level.floors[f]
+            .iter()
+            .enumerate()
+            .flat_map(|(z, row)| (0..row.len()).map(move |x| (x as i32, z as i32)))
+            .filter(|&(x, z)| file.shuttle.is_some_and(|s| s.covers(f, x, z)))
+            .collect();
         let pieces = |blocked: &std::collections::HashSet<(i32, i32)>| walkable_pieces(level, f, blocked);
         let before = pieces(&blocked);
         for (z, row) in level.floors[f].iter().enumerate() {
             for x in 0..row.len() {
                 let (x, z) = (x as i32, z as i32);
                 let t = |dx, dz| level.tile(f, x + dx, z + dz);
-                if t(0, 0) != Tile::Floor {
+                if t(0, 0) != Tile::Floor || blocked.contains(&(x, z)) {
                     continue;
                 }
+                let (density, interior, weights) = match level.room_at(f, x, z) {
+                    Some(r) => THEME_PROPS[r.theme as usize],
+                    None => (1.0, 0.0, PROP_WEIGHTS),
+                };
                 let walls: Vec<bool> = ORTHO.iter().map(|&(dx, dz)| t(dx, dz) == Tile::Wall).collect();
                 let n_walls = walls.iter().filter(|&&w| w).count();
                 let corner = (walls[0] || walls[1]) && (walls[2] || walls[3]);
@@ -74,8 +90,12 @@ pub fn place(level: &Level) -> Vec<Prop> {
                     && around.clone().any(|(dx, dz)| matches!(level.tile(f + 1, x + dx, z + dz), Tile::Floor | Tile::Grate));
                 let centre = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
                 let kept = keep_out.iter().any(|&(kf, p)| kf == f && p.distance(centre) < PROP_KEEP_OUT);
-                let chance = if corner { PROP_CORNER_CHANCE } else { PROP_WALL_CHANCE };
-                if n_walls == 0 || near_edge || landing || kept || hash(f, x, z, 1) >= chance {
+                let chance = match n_walls {
+                    0 => interior,
+                    _ if corner => PROP_CORNER_CHANCE * density,
+                    _ => PROP_WALL_CHANCE * density,
+                };
+                if near_edge || landing || kept || hash(f, x, z, 1) >= chance {
                     continue;
                 }
                 blocked.insert((x, z));
@@ -85,15 +105,17 @@ pub fn place(level: &Level) -> Vec<Prop> {
                 }
                 let walls8 = around.filter(|&(dx, dz)| t(dx, dz) == Tile::Wall).count() as f32;
                 // pick a kind by its weight
-                let total: f32 = PROP_WEIGHTS.iter().sum();
+                let total: f32 = weights.iter().sum();
                 let mut roll = hash(f, x, z, 2) * total;
-                let pick = PROP_WEIGHTS.iter().position(|&w| { roll -= w; roll < 0.0 }).unwrap_or(0);
+                let pick = weights.iter().position(|&w| { roll -= w; roll < 0.0 }).unwrap_or(0);
                 let kind = match pick {
                     0 => Kind::Crates(1 + (hash(f, x, z, 3) * walls8 / 2.0).min(CRATE_MAX_STACK as f32 - 1.0) as u32),
                     1 => Kind::Barrels(2 + (hash(f, x, z, 3) * 2.0) as u32),
                     2 => Kind::Tank,
                     3 => Kind::Terminal,
-                    _ => Kind::Machine,
+                    4 => Kind::Machine,
+                    5 => Kind::Locker,
+                    _ => Kind::Planter,
                 };
                 props.push(Prop { floor: f, x, z, kind });
             }
@@ -135,6 +157,8 @@ const DARK_STEEL: Look = Look(pal::WALL_TRIM, Pattern::Metal);
 const TANK_PAINT: Look = Look(pal::TANK, Pattern::Paint);
 const MACHINE_PAINT: Look = Look(pal::MACHINE, Pattern::Paint);
 const SCREEN: Look = Look(pal::SCREEN, Pattern::Screen);
+const LOCKER_PAINT: Look = Look(pal::LOCKER, Pattern::Paint);
+const SOIL: Look = Look(pal::SOIL, Pattern::Flat);
 
 /// Crate sides, y as a fraction of the crate's height: a frame band at the
 /// top and bottom with recessed planks between.
@@ -185,6 +209,23 @@ static MACHINE_SIDE: Profile = Profile {
         DARK_STEEL, DARK_STEEL, MACHINE_PAINT,
     ],
 };
+/// Locker doors: a plinth, a plain door with vent slits near the top, and
+/// a lip round the top; the door edges are the corner strips.
+static LOCKER_SIDE: Profile = Profile {
+    pts: &[
+        (-0.03, 0.0), (-0.03, 0.06), (0.0, 0.06), (0.0, 0.9), (-0.03, 0.9), (0.0, 0.94), (-0.03, 0.94),
+        (0.0, 0.98), (0.0, 1.12), (0.02, 1.12), (0.02, 1.18),
+    ],
+    looks: &[DARK_STEEL, DARK_STEEL, LOCKER_PAINT, DARK_STEEL, DARK_STEEL, DARK_STEEL, DARK_STEEL, LOCKER_PAINT, STEEL, STEEL],
+};
+static LOCKER_CORNER: Profile = Profile { pts: &[(-0.03, 0.0), (-0.03, 0.06), (0.0, 0.06), (0.0, 1.12), (0.02, 1.12), (0.02, 1.18)], looks: &[DARK_STEEL, DARK_STEEL, STEEL, STEEL, STEEL] };
+
+/// Planter trough: a foot, sides, a rim; soil sits just under the rim.
+static PLANTER: Profile = Profile {
+    pts: &[(-0.04, 0.0), (-0.04, 0.05), (0.0, 0.05), (0.0, 0.32), (0.03, 0.32), (0.03, 0.36), (0.0, 0.36), (0.0, 0.33)],
+    looks: &[DARK_STEEL, DARK_STEEL, STEEL, STEEL, STEEL, STEEL, STEEL],
+};
+
 static MACHINE_CORNER: Profile = Profile { pts: &[(0.0, 0.0), (0.0, 0.62)], looks: &[MACHINE_PAINT] };
 
 fn square(c: Vec2, half: f32, yaw: f32) -> Vec<Vec2> {
@@ -260,6 +301,25 @@ pub fn build(m: &mut MeshData, p: &Prop, floor_y: f32) {
             let c = subdivide(&square(centre, MACHINE_HALF, twist(70)), MACHINE_PANELS);
             boxed(m, &c, floor_y, 1.0, MACHINE_PANELS, &MACHINE_SIDE, &MACHINE_CORNER);
             m.cap(&c, floor_y + MACHINE_SIDE.pts.last().unwrap().1, 0.0, DARK_STEEL);
+        }
+        Kind::Locker => {
+            let c = subdivide(&square(centre, LOCKER_HALF, twist(80)), LOCKER_PANELS);
+            boxed(m, &c, floor_y, 1.0, LOCKER_PANELS, &LOCKER_SIDE, &LOCKER_CORNER);
+            m.cap(&c, floor_y + LOCKER_SIDE.pts.last().unwrap().1, 0.02, STEEL);
+        }
+        Kind::Planter => {
+            let c = square(centre, PLANTER_HALF, twist(90));
+            m.loft(&c, floor_y, 1.0, |_| &PLANTER);
+            let (out, top) = *PLANTER.pts.last().unwrap();
+            m.cap(&c, floor_y + top, out, SOIL);
+            // leaves: a few overlapping blobs of two greens, sized and placed by hash
+            for i in 0..PLANTER_LEAVES {
+                let off = Vec2::new(hash(f, x, z, 100 + i) - 0.5, hash(f, x, z, 110 + i) - 0.5) * PLANTER_HALF * 1.2;
+                let r = 0.12 + 0.1 * hash(f, x, z, 120 + i);
+                let col = if hash(f, x, z, 130 + i) < 0.5 { pal::LEAF } else { pal::LEAF_DARK };
+                let at = centre + off;
+                m.sphere(glam::Vec3::new(at.x, floor_y + top + r * 0.8, at.y), r, 3, 6, col);
+            }
         }
     }
 }

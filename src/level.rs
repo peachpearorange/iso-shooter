@@ -33,6 +33,59 @@ pub struct Spawn {
     pub z: f32,
 }
 
+/// What a room is for; it decides which props fill it.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    Storage,
+    Engineering,
+    Control,
+    Quarters,
+    Hydroponics,
+    Hangar,
+}
+
+/// A room's floor area, tiles [x0, x1) x [z0, z1).
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Room {
+    pub floor: usize,
+    pub x0: i32,
+    pub z0: i32,
+    pub x1: i32,
+    pub z1: i32,
+    pub theme: Theme,
+}
+
+impl Room {
+    pub fn contains(&self, f: usize, x: i32, z: i32) -> bool {
+        f == self.floor && x >= self.x0 && x < self.x1 && z >= self.z0 && z < self.z1
+    }
+}
+
+/// A parked shuttle: it covers SHUTTLE_W x SHUTTLE_L tiles from (x, z), nose
+/// towards -z, with its door pad on the tile behind its middle.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct Shuttle {
+    pub floor: usize,
+    pub x: i32,
+    pub z: i32,
+}
+
+impl Shuttle {
+    pub fn covers(&self, f: usize, x: i32, z: i32) -> bool {
+        f == self.floor && x >= self.x && x < self.x + SHUTTLE_W && z >= self.z && z < self.z + SHUTTLE_L
+    }
+
+    pub fn door(&self) -> Spot {
+        Spot { floor: self.floor, x: self.x as f32 + SHUTTLE_W as f32 / 2.0, z: (self.z + SHUTTLE_L) as f32 + 0.5 }
+    }
+
+    /// Where a traveller steps out: the tile past the door.
+    pub fn arrival(&self) -> Spot {
+        let d = self.door();
+        Spot { z: d.z + 1.0, ..d }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct LevelFile {
     pub floors: Vec<Vec<String>>,
@@ -40,6 +93,10 @@ pub struct LevelFile {
     pub checkpoints: Vec<Spot>,
     pub elevators: Vec<(Spot, Spot)>,
     pub enemies: Vec<Spawn>,
+    #[serde(default)]
+    pub rooms: Vec<Room>,
+    #[serde(default)]
+    pub shuttle: Option<Shuttle>,
 }
 
 pub struct Level {
@@ -69,7 +126,10 @@ fn parse_tile(c: char) -> Tile {
 
 impl Level {
     pub fn parse(text: &str) -> Level {
-        let file: LevelFile = ron::from_str(text).unwrap_or_else(|e| panic!("parsing level: {e}"));
+        Level::new(ron::from_str(text).unwrap_or_else(|e| panic!("parsing level: {e}")))
+    }
+
+    pub fn new(file: LevelFile) -> Level {
         let floors = file
             .floors
             .iter()
@@ -81,10 +141,16 @@ impl Level {
         level
     }
 
-    /// Walls and fixed props block movement and shots (crates are tracked
-    /// by the game, since they break).
+    /// Walls, fixed props and the shuttle block movement and shots (crates
+    /// are tracked by the game, since they break).
     pub fn solid(&self, floor: usize, x: i32, z: i32) -> bool {
-        self.tile(floor, x, z) == Tile::Wall || self.prop_tiles.contains(&(floor, x, z))
+        self.tile(floor, x, z) == Tile::Wall
+            || self.prop_tiles.contains(&(floor, x, z))
+            || self.file.shuttle.is_some_and(|s| s.covers(floor, x, z))
+    }
+
+    pub fn room_at(&self, f: usize, x: i32, z: i32) -> Option<&Room> {
+        self.file.rooms.iter().find(|r| r.contains(f, x, z))
     }
 
     pub fn tile(&self, floor: usize, x: i32, z: i32) -> Tile {

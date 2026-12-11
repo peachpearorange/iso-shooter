@@ -3,20 +3,20 @@
 One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Scope
-- Built: Milestone 1, plus (on request) breakable crates, the bomb glove with ammo, a weapon wheel, touch controls and an Android build.
+- Built: Milestone 1, plus (on request) breakable crates, the bomb glove with ammo, a weapon wheel, touch controls, an Android build, generated stations and shuttle travel between locations.
 - Still not built from the full doc: jump, ramps.
 - No arenas (removed on request): enemies are placed in the level and act whenever you're on their floor and close enough. Nothing locks.
 
 ## Camera
 - Camera target is exactly the player's position (no lag); "smooth" comes from sub-texel offsetting only.
-- Fixed zoom: 28 low-res texels per world unit (1 tile = 1 unit).
+- Fixed zoom: 32 low-res texels per world unit (1 tile = 1 unit).
 - Rotation tween is linear over 0.2 s; Q rotates one way, E the other.
 - Movement uses the camera's current yaw, including mid-tween.
 
 ## Rendering
 - Light direction is fixed in the world and does not rotate with the camera.
 - No outlines (removed on request; overrides pipeline step 6 and "outlined" in step 9).
-- AO is baked by casting 16 hemisphere rays per vertex against the mesh's own triangles (range 0.5) and only darkens by up to 25%.
+- AO is baked by casting 16 hemisphere rays per vertex against the mesh's own triangles (range 0.5) and only darkens by up to 25%. The bake is split across the CPU's threads; the cut-down copy of each floor reuses the full floor's values for every vertex both share (only the cut tops are baked again); a crate is baked against just the floor triangles within reach of it.
 - AO is applied after the light bands as a faint multiplier, so it never pushes a surface into a darker band.
 - Character AO is baked per part (a part only occludes itself), not across the whole posed character.
 - Crates are baked against the static geometry around them, which is baked without them, so a broken crate leaves no dark patch.
@@ -49,9 +49,9 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 ## Props
 - Placed by a seeded rule, not by hand: floor tiles touching a wall, 60% chance in corners, 12% along walls.
 - Never near drop edges or grates, under a shaft, within 1.6 of a spawn or pad, or where they would split a walkable area in two.
-- Kinds by weight: crate stacks 40%, barrel groups 20%, gas tanks 12%, terminals 12%, machinery 16%.
+- Kinds by weight depend on the room's theme (table in tuning.rs); outside rooms (the hand-made station): crate stacks 40%, barrel groups 20%, gas tanks 12%, terminals 12%, machinery 16%. Storage, Engineering and Hydroponics rooms also put a few props on open floor away from walls.
 - Crate stacks are 1-3 high, taller where more walls surround the tile; each crate is smaller and twisted a little.
-- All props are swept profiles: crates (frame bands, recessed planks, corner boards), barrels (hoops, recessed lid), tanks (foot ring, band, dome), terminals (plinth flaring to a desk, screen on top), machinery (louvred sides, corner posts).
+- All props are swept profiles: crates (frame bands, recessed planks, corner boards), barrels (hoops, recessed lid), tanks (foot ring, band, dome), terminals (plinth flaring to a desk, screen on top), machinery (louvred sides, corner posts), lockers (door panels with vent slits, top lip), planters (trough with soil and a few hashed green leaf blobs).
 - Every prop blocks movement and shots for its whole tile.
 - Crates break all at once when dashed into, from one player blaster shot, or from a blast within range; enemy shots don't break them.
 - A broken crate drops 4 bolts, or (50%) an ammo pickup for a random weapon.
@@ -99,7 +99,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Android
 - Packaged with `cargo apk` (settings in `Cargo.toml`), arm64 only, min SDK 26, landscape.
-- The level is compiled into the binary so no asset loading is needed on the phone.
+- The hand-made level is compiled into the binary and the others are generated, so no asset loading is needed on the phone.
 - The GPU surface is rebuilt each time the app resumes.
 - CI signs the release APK with one keystore stored in repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`), so every build installs over the last.
 
@@ -108,3 +108,16 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Aim line: a thin bar from the weapon hand along the facing, length 2 × aim-stick amount; white, red while firing (thumb at the edge, or LMB held). Desktop always shows it at full length.
 - Hit flash: a player or enemy taking damage is drawn pure white for 0.1 s (shader mix to white).
 - Crate break: 8 wood cubes (0.22) fly out and up, land on the floor and vanish after 0.6 s.
+
+## World and shuttles
+- Three locations linked in a ring by shuttles: two generated stations (seed 1: 64x52, 3 floors; seed 7: 76x44, 2 floors), then the original hand-made station (given a shuttle in its hall). Each shuttle flies to the next; the game starts in the first.
+- A location is built the first time you arrive (a pause of a couple of seconds) and kept as you left it: killed enemies and broken crates stay. Health, bolts, weapon and ammo travel with you.
+- Shuttle: 3x5 tiles, solid, nose to -z, swept hull (skids, orange stripe, dark window band, sloped roof) with a fin, two engines and a rear ramp to an amber door pad. Stepping on the pad travels; you arrive on the tile past the destination's door pad, which becomes your checkpoint.
+
+## Station generator
+- Each floor's area is split in two along its longer side (cut at least 8 from each end) until no part is longer than 16; each part gets a room inset 1-2 tiles; the two closest rooms across every split are joined by a 2-wide L corridor, so each floor is connected.
+- Upper floors use a smaller area (18% per side per floor up). Every empty tile touching floor becomes wall, so gaps between rooms show space through windows.
+- The hangar is the biggest ground-floor room the shuttle fits (with space round it); the shuttle sits near its north wall.
+- Between each floor and the next: 2 elevator pairs in random rooms. An upper room has a 35% chance of a 2x2 drop shaft where the floor below is open.
+- Checkpoints: the arrival point, plus a pad in 20% of rooms. Enemies: about one per 45 room tiles, 40% drones, none within 9 of the arrival point.
+- Room themes (other than the hangar): Storage 30%, Engineering 25%, Control 15%, Quarters 15%, Hydroponics 15%.

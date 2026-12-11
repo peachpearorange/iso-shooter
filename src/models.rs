@@ -86,7 +86,9 @@ pub const ARM_R: usize = 5;
 pub fn build(level: &Level, store: &mut MeshStore) -> Models {
     let full: Vec<MeshData> = (0..level.floors.len()).map(|f| floor_mesh(level, f, FLOOR_SPACING - SLAB_THICKNESS)).collect();
     // crates are separate so they can disappear; they are shaded by the
-    // static geometry around them, which is baked without them
+    // static geometry around them (only what's within AO reach), which is
+    // baked without them
+    let floor_tris: Vec<Vec<[Vec3; 3]>> = full.iter().map(|m| m.triangles()).collect();
     let crates = level
         .props
         .iter()
@@ -94,12 +96,23 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
             p.breakable().then(|| {
                 let mut m = MeshData::default();
                 props::build(&mut m, p, floor_y(p.floor));
-                store.add(m.bake_ao_with(&full[p.floor].triangles()))
+                let pts = m.verts.iter().map(|v| Vec3::from(v.pos));
+                let (lo, hi) = pts.fold((Vec3::MAX, Vec3::MIN), |(lo, hi), q| (lo.min(q), hi.max(q)));
+                let (lo, hi) = (lo - AO_RADIUS, hi + AO_RADIUS);
+                let near: Vec<[Vec3; 3]> = floor_tris[p.floor]
+                    .iter()
+                    .filter(|t| t.iter().fold(Vec3::MAX, |a, &q| a.min(q)).cmple(hi).all() && t.iter().fold(Vec3::MIN, |a, &q| a.max(q)).cmpge(lo).all())
+                    .copied()
+                    .collect();
+                store.add(m.bake_ao_with(&near, None))
             })
         })
         .collect();
-    let floors_cut = (0..level.floors.len()).map(|f| store.add(floor_mesh(level, f, WALL_HEIGHT).bake_ao())).collect();
-    let floors_full = full.into_iter().map(|m| store.add(m.bake_ao())).collect();
+    // the cut floors are the full ones with the walls stopped short, so
+    // they share the full floors' values below the cut
+    let full: Vec<MeshData> = full.into_iter().map(|m| m.bake_ao()).collect();
+    let floors_cut = (0..level.floors.len()).map(|f| store.add(floor_mesh(level, f, WALL_HEIGHT).bake_ao_with(&[], Some(&full[f])))).collect();
+    let floors_full = full.into_iter().map(|m| store.add(m)).collect();
     let mut part = |parent, offset, f: &dyn Fn(&mut MeshData)| Part { mesh: store.build(f), parent, offset };
 
     // Player: forward is +z, right is -x.
@@ -402,10 +415,55 @@ fn floor_mesh(level: &Level, f: usize, top: f32) -> MeshData {
     for s in level.file.checkpoints.iter().filter(|s| s.floor == f) {
         pad(&mut m, s, pal::CHECKPOINT);
     }
+    if let Some(s) = level.file.shuttle.filter(|s| s.floor == f) {
+        shuttle(&mut m, &s, y);
+        pad(&mut m, &s.door(), pal::SHUTTLE_PAD);
+    }
     for p in level.props.iter().filter(|p| p.floor == f && !p.breakable()) {
         props::build(&mut m, p, y);
     }
     m
+}
+
+const HULL: Look = Look(pal::SHUTTLE_HULL, Pattern::Paint);
+const STRIPE: Look = Look(pal::SHUTTLE_STRIPE, Pattern::Paint);
+const CANOPY: Look = Look(pal::SHUTTLE_GLASS, Pattern::Flat);
+const UNDERSIDE: Look = Look(pal::WALL_TRIM, Pattern::Metal);
+
+/// Shuttle hull, swept round its outline: skids set in under the belly,
+/// sides bulging out to an orange stripe, a window band, then a sloped roof.
+static HULL_PROFILE: Profile = Profile {
+    pts: &[(-0.35, 0.0), (-0.35, 0.2), (-0.05, 0.3), (0.0, 0.55), (0.0, 0.68), (0.0, 0.8), (-0.08, 0.92), (-0.2, 1.06), (-0.45, 1.22)],
+    looks: &[UNDERSIDE, UNDERSIDE, HULL, HULL, STRIPE, HULL, CANOPY, HULL],
+};
+
+/// A parked shuttle on its footprint: a hull whose outline is round at the
+/// nose (-z) and square at the tail, a fin, two engines and a rear ramp
+/// down to the door pad.
+fn shuttle(m: &mut MeshData, s: &crate::level::Shuttle, y: f32) {
+    let half = SHUTTLE_W as f32 / 2.0 - 0.2;
+    let cx = s.x as f32 + SHUTTLE_W as f32 / 2.0;
+    let tail = (s.z + SHUTTLE_L) as f32 - 0.15;
+    let nose = s.z as f32 + 0.15 + half; // centre of the round nose
+    // counter-clockwise like the props: along the nose from -x to +x, then back
+    let mut outline: Vec<Vec2> = (0..=8)
+        .map(|k| {
+            let a = std::f32::consts::PI * (1.0 + k as f32 / 8.0);
+            Vec2::new(cx + half * a.cos(), nose + half * a.sin())
+        })
+        .collect();
+    outline.extend([Vec2::new(cx + half, tail), Vec2::new(cx - half, tail)]);
+    m.loft(&outline, y, 1.0, |_| &HULL_PROFILE);
+    let (out, top) = *HULL_PROFILE.pts.last().unwrap();
+    m.cap(&outline, y + top, out, HULL);
+    m.block(Vec3::new(cx, y + top + 0.25, tail - 0.5), Vec3::new(0.1, 0.5, 0.8), pal::SHUTTLE_STRIPE); // fin
+    for side in [-1.0, 1.0] {
+        m.block(Vec3::new(cx + side * 0.65, y + 0.55, tail + 0.08), Vec3::new(0.45, 0.35, 0.16), pal::WALL_TRIM); // engine
+    }
+    m.block(Vec3::new(cx, y + 0.55, tail + 0.01), Vec3::new(0.7, 0.5, 0.02), pal::SHUTTLE_GLASS); // open hatch
+    let (l, r) = (cx - 0.35, cx + 0.35);
+    let ramp = [Vec3::new(l, y + 0.3, tail), Vec3::new(r, y + 0.3, tail), Vec3::new(r, y + 0.05, tail + 0.6), Vec3::new(l, y + 0.05, tail + 0.6)];
+    m.quad(ramp, Vec3::new(0.0, 0.92, 0.38), HULL);
 }
 
 /// Pose state for a character, sampled at the stepped animation time.

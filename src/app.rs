@@ -3,7 +3,7 @@
 use crate::controls::{self, Button, Touches};
 use crate::game::{self, Game, WEAPONS};
 use crate::tuning::*;
-use crate::{camera, hud, level, models, render};
+use crate::{camera, hud, level, models, render, station_gen};
 use glam::{UVec2, Vec2, Vec3Swizzles};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -14,8 +14,32 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+/// Where a location's level comes from.
+enum Source {
+    Generated(station_gen::Params),
+    File(&'static str),
+}
+
+/// The places the shuttles link, in order: each one's shuttle flies to the
+/// next, and the last one's back to the first. The game starts in the first.
+const LOCATIONS: [Source; 3] = [
+    Source::Generated(station_gen::Params { seed: 1, w: 64, h: 52, floors: 3 }),
+    Source::Generated(station_gen::Params { seed: 7, w: 76, h: 44, floors: 2 }),
+    Source::File(include_str!("../assets/station.ron")),
+];
+
+fn load(i: usize) -> level::Level {
+    match &LOCATIONS[i] {
+        Source::Generated(p) => level::Level::new(station_gen::station(p)),
+        Source::File(text) => level::Level::parse(text),
+    }
+}
+
 struct App {
     game: Game,
+    /// The location being played, and the others as they were left.
+    location: usize,
+    parked: Vec<Option<(Game, models::Models)>>,
     camera: camera::Camera,
     hud: hud::Hud,
     store: models::MeshStore,
@@ -38,13 +62,15 @@ struct App {
 }
 
 pub fn run(event_loop: EventLoop<()>) {
-    let level = level::Level::parse(include_str!("../assets/station.ron"));
+    let level = load(0);
     let mut store = models::MeshStore::default();
     let models = models::build(&level, &mut store);
     let game = Game::new(level);
     let mut app = App {
         camera: camera::Camera::new(game.player.pos),
         game,
+        location: 0,
+        parked: LOCATIONS.iter().map(|_| None).collect(),
         hud: hud::Hud::new(),
         store,
         models,
@@ -75,6 +101,24 @@ impl App {
     fn to_low(&self, p: Vec2) -> Vec2 {
         let (_, origin, scale) = self.fit();
         (p - origin) / scale
+    }
+
+    /// Fly to the next location, building it the first time.
+    fn travel(&mut self) {
+        let next = (self.location + 1) % LOCATIONS.len();
+        let (mut game, models) = self.parked[next].take().unwrap_or_else(|| {
+            let level = load(next);
+            let models = models::build(&level, &mut self.store);
+            (Game::new(level), models)
+        });
+        game.arrive(&self.game.player);
+        self.game.travel = false;
+        let left = (std::mem::replace(&mut self.game, game), std::mem::replace(&mut self.models, models));
+        self.parked[self.location] = Some(left);
+        self.location = next;
+        if let Some(r) = &mut self.renderer {
+            r.upload(&self.store);
+        }
     }
 
     fn close_wheel(&mut self) {
@@ -141,6 +185,9 @@ impl App {
                 }
             };
             self.game.update(dt, &input);
+            if self.game.travel {
+                self.travel();
+            }
             self.camera.update(dt, self.game.player.pos);
         }
 
@@ -224,3 +271,4 @@ impl ApplicationHandler for App {
         }
     }
 }
+

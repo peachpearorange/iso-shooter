@@ -47,10 +47,12 @@
     enemies: [
         (floor: 1, kind: Drone, x: 1.5, z: 8.5),
         (floor: 0, kind: Charger, x: 22.5, z: 4.5),
-        (floor: 0, kind: Charger, x: 23.5, z: 11.5),
+        (floor: 0, kind: Charger, x: 19.5, z: 11.5),
         (floor: 0, kind: Drone, x: 25.5, z: 7.5),
         (floor: 0, kind: Charger, x: 14.5, z: 13.5),
         (floor: 0, kind: Charger, x: 24.5, z: 2.5),
         (floor: 0, kind: Drone, x: 20.5, z: 13.5),
     ],
+    // parked in the hall, nose north; its door pad is at (24.5, 13.5)
+    shuttle: Some((floor: 0, x: 23, z: 8)),
 )
