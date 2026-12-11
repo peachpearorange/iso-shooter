@@ -9,7 +9,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Camera
 - Camera target is exactly the player's position (no lag); "smooth" comes from sub-texel offsetting only.
-- Fixed zoom: 20 low-res texels per world unit (1 tile = 1 unit).
+- Fixed zoom: 28 low-res texels per world unit (1 tile = 1 unit).
 - Rotation tween is linear over 0.2 s; Q rotates one way, E the other.
 - Movement uses the camera's current yaw, including mid-tween.
 
@@ -81,8 +81,8 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 
 ## Touch controls
 - On-screen controls appear once the first touch arrives.
-- Left half: floating move stick (origin where the thumb lands); any displacement moves at full speed.
-- Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (40 low-res px) the weapon fires at its normal rate.
+- Left half: floating move stick (origin where the thumb lands); speed rises linearly with thumb distance, full at the stick edge.
+- Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (50 low-res px) the weapon fires at its normal rate.
 - A stick-aimed bomb lands 5 units away in the aim direction.
 - Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; HIT (wrench) and DASH at the bottom right.
 

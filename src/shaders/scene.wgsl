@@ -46,7 +46,7 @@ fn vs(
 }
 
 // ---- surface patterns: texture emerges from material + world position ----
-// One low-res texel is 0.05 world units; features are kept at least that big.
+// One low-res texel is 1/TEXELS_PER_UNIT (about 0.036) world units; features are kept at least 0.05.
 
 fn hash3(p: vec3<f32>) -> f32 {
     var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));

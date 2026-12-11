@@ -84,9 +84,10 @@ impl Touches {
         self.touches.values().find(|t| role(t.role)).map(|t| (t.pos - t.origin).clamp_length_max(STICK_RADIUS))
     }
 
-    /// Movement as a direction of length 0..1 (screen axes, y down).
+    /// Movement of length 0..1, proportional to the thumb's distance from
+    /// the stick origin (screen axes, y down).
     pub fn walk(&self) -> Vec2 {
-        self.stick(|r| matches!(r, Role::Move)).map_or(Vec2::ZERO, |v| v.normalize_or_zero())
+        self.stick(|r| matches!(r, Role::Move)).map_or(Vec2::ZERO, |v| v / STICK_RADIUS)
     }
 
     /// Aim direction (screen axes, y down) and whether the thumb is at the edge.
