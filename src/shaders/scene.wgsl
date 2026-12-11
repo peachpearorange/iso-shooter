@@ -25,7 +25,7 @@ fn vs(
     @location(2) color: vec3<f32>,
     @location(3) ao: f32,
     @location(4) pattern: u32,
-    // per draw: model matrix columns, then x = floors below current, y = unlit
+    // per draw: model matrix columns, then x = floors below current, y = unlit, z = hit flash (white)
     @location(5) m0: vec4<f32>,
     @location(6) m1: vec4<f32>,
     @location(7) m2: vec4<f32>,
@@ -140,5 +140,6 @@ fn fs(i: VsOut) -> @location(0) vec4<f32> {
         let grey = vec3<f32>(dot(c, vec3<f32>(0.299, 0.587, 0.114)));
         c = mix(c, grey, min(g.tint.y * depth, 1.0)) * max(1.0 - g.tint.x * depth, 0.0);
     }
+    c = mix(c, vec3<f32>(1.0), i.params.z);
     return vec4<f32>(c, 1.0);
 }

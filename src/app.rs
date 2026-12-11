@@ -119,12 +119,13 @@ impl App {
             let (right, up) = self.camera.ground_axes();
             let screen_to_ground = |v: Vec2| right * v.x - up * v.y; // screen y points down
             let input = if self.touches.seen {
-                let (aim, at_edge) = self.touches.aim();
+                let (aim, aim_amount, at_edge) = self.touches.aim();
                 let aim = screen_to_ground(aim);
                 let pos = self.game.player.pos;
                 game::Input {
                     dir: screen_to_ground(self.touches.walk()),
                     aim,
+                    aim_amount,
                     target: pos + glam::Vec3::new(aim.x, 0.0, aim.y) * BOMB_TOUCH_RANGE,
                     fire: at_edge,
                     wrench: tapped(Button::Wrench),
@@ -137,6 +138,7 @@ impl App {
                 game::Input {
                     dir: screen_to_ground(keys.normalize_or_zero()),
                     aim: (target - self.game.player.pos).xz(),
+                    aim_amount: 1.0,
                     target,
                     fire: self.lmb,
                     wrench: rmb,

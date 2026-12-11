@@ -30,6 +30,7 @@ impl Weapon {
 pub struct Input {
     pub dir: Vec2,     // movement, length 0..1
     pub aim: Vec2,     // facing direction (zero keeps the current facing)
+    pub aim_amount: f32, // 0..1: how far the aim is pushed (drawn as the aim line's length)
     pub target: Vec3,  // where a lobbed bomb should land
     pub fire: bool,
     pub wrench: bool,
@@ -53,6 +54,11 @@ pub struct Player {
     swing: Option<f32>,
     elevator_armed: bool,
     checkpoint: Vec3,
+    // last input, for the move mark and aim line
+    move_dir: Vec2,
+    aim_amount: f32,
+    firing: bool,
+    hit_t: f32,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -70,6 +76,7 @@ struct Enemy {
     health: i32,
     state: ChargerState,
     timer: f32,
+    hit_t: f32,
 }
 
 struct Shot {
@@ -110,6 +117,7 @@ pub struct Game {
     pickups: Vec<(Pickup, Vec3)>,
     /// Intact breakable props, by tile: (floor, x, z) -> index into level.props.
     crates: HashMap<(usize, i32, i32), usize>,
+    debris: Vec<(Vec3, Vec3, f32, f32)>, // position, velocity, age, floor height it lands on
     rng: u32,
     pub time: f32,
 }
@@ -119,6 +127,7 @@ pub struct Draw {
     pub model: Mat4,
     pub depth: f32, // floors below the current one
     pub unlit: bool,
+    pub flash: bool, // drawn white: just hit
 }
 
 fn face(dir: Vec2) -> Quat {
@@ -151,6 +160,7 @@ impl Game {
                 health: if s.kind == EnemyKind::Charger { CHARGER_HEALTH } else { DRONE_HEALTH },
                 state: ChargerState::Chase,
                 timer: DRONE_FIRE_INTERVAL,
+                hit_t: 0.0,
             })
             .collect();
         let crates = level.props.iter().enumerate().filter(|(_, p)| p.breakable()).map(|(i, p)| ((p.floor, p.x, p.z), i)).collect();
@@ -172,6 +182,10 @@ impl Game {
                 swing: None,
                 elevator_armed: false,
                 checkpoint: start,
+                move_dir: Vec2::ZERO,
+                aim_amount: 0.0,
+                firing: false,
+                hit_t: 0.0,
             },
             level,
             enemies,
@@ -179,6 +193,7 @@ impl Game {
             bombs: vec![],
             explosions: vec![],
             pickups: vec![],
+            debris: vec![],
             crates,
             rng: 0x2545_F491,
             time: 0.0,
@@ -216,6 +231,7 @@ impl Game {
         self.update_shots(dt);
         self.update_bombs(dt);
         self.update_pickups(dt);
+        self.update_debris(dt);
         if self.player.health <= 0 || self.player.pos.y < -FALL_RESPAWN_DEPTH {
             self.respawn();
         }
@@ -228,6 +244,10 @@ impl Game {
         p.fire_cd -= dt;
         p.dash_t -= dt;
         p.swing = p.swing.map(|s| s + dt / WRENCH_COOLDOWN).filter(|&s| s < 1.0);
+        p.hit_t -= dt;
+        p.move_dir = input.dir.clamp_length_max(1.0);
+        p.aim_amount = input.aim_amount;
+        p.firing = input.fire;
 
         if p.airborne {
             // falling: controls locked until landing
@@ -299,6 +319,7 @@ impl Game {
             for e in self.enemies.iter_mut().filter(|e| (e.pos.y - pp.y).abs() < 2.0) {
                 if in_arc(e.pos.xz(), enemy_radius(e.kind)) {
                     e.health -= WRENCH_DAMAGE;
+                    e.hit_t = HIT_FLASH_SECS;
                 }
             }
             let hit: Vec<_> = self
@@ -343,6 +364,11 @@ impl Game {
             return;
         }
         let at = Vec3::new(key.1 as f32 + 0.5, floor_y(key.0) + BOLT_HEIGHT, key.2 as f32 + 0.5);
+        for _ in 0..DEBRIS_COUNT {
+            let out = Vec2::from_angle(self.random() * std::f32::consts::TAU) * DEBRIS_SPEED * (0.5 + self.random());
+            let up = DEBRIS_UP * (0.5 + self.random());
+            self.debris.push((at, Vec3::new(out.x, up, out.y), 0.0, floor_y(key.0)));
+        }
         if self.random() < CRATE_AMMO_CHANCE {
             let w = WEAPONS[(self.random() * WEAPONS.len() as f32) as usize % WEAPONS.len()];
             self.pickups.push((Pickup::Ammo(w), at));
@@ -366,6 +392,7 @@ impl Game {
         let mut damage = 0;
         let mut moved = vec![];
         for (i, e) in self.enemies.iter_mut().enumerate() {
+            e.hit_t -= dt;
             e.moving = false;
             let to = pp.xz() - e.pos.xz();
             let dist = to.length();
@@ -429,7 +456,27 @@ impl Game {
             let e = &mut self.enemies[i];
             e.pos = Vec3::new(xz.x, e.pos.y, xz.y);
         }
-        self.player.health -= damage;
+        self.hurt_player(damage);
+    }
+
+    fn hurt_player(&mut self, damage: i32) {
+        if damage > 0 {
+            self.player.health -= damage;
+            self.player.hit_t = HIT_FLASH_SECS;
+        }
+    }
+
+    fn update_debris(&mut self, dt: f32) {
+        for (pos, vel, age, ground) in &mut self.debris {
+            vel.y -= GRAVITY * dt;
+            *pos += *vel * dt;
+            if pos.y < *ground + DEBRIS_SIZE / 2.0 {
+                pos.y = *ground + DEBRIS_SIZE / 2.0;
+                *vel = Vec3::ZERO;
+            }
+            *age += dt;
+        }
+        self.debris.retain(|d| d.2 < DEBRIS_SECS);
     }
 
     fn update_shots(&mut self, dt: f32) {
@@ -458,6 +505,7 @@ impl Game {
                         && e.pos.xz().distance(s.pos.xz()) < enemy_radius(e.kind) + PROJECTILE_RADIUS
                 }) {
                     e.health -= BLASTER_DAMAGE;
+                    e.hit_t = HIT_FLASH_SECS;
                     return false;
                 }
             } else if sf == floor && pp.xz().distance(s.pos.xz()) < PLAYER_RADIUS + ENEMY_SHOT_RADIUS {
@@ -473,7 +521,7 @@ impl Game {
         for c in crate_hits {
             self.break_crate(c);
         }
-        self.player.health -= player_hits;
+        self.hurt_player(player_hits);
         self.remove_dead();
     }
 
@@ -501,6 +549,7 @@ impl Game {
             for e in self.enemies.iter_mut().filter(|e| self.level.floor_of(e.pos.y) == f) {
                 if e.pos.xz().distance(at.xz()) < BOMB_BLAST_RADIUS + enemy_radius(e.kind) {
                     e.health -= BOMB_DAMAGE;
+                    e.hit_t = HIT_FLASH_SECS;
                 }
             }
             let hit: Vec<_> = self
@@ -562,16 +611,21 @@ impl Game {
         let mut out = vec![];
         for f in 0..=cur {
             let mesh = if f == cur { m.floors_cut[f] } else { m.floors_full[f] };
-            out.push(Draw { mesh, model: Mat4::IDENTITY, depth: (cur - f) as f32, unlit: false });
+            out.push(Draw { mesh, model: Mat4::IDENTITY, depth: (cur - f) as f32, unlit: false, flash: false });
         }
         for &i in self.crates.values() {
             let f = self.level.props[i].floor;
             if let (true, Some(mesh)) = (f <= cur, m.crates[i]) {
-                out.push(Draw { mesh, model: Mat4::IDENTITY, depth: (cur - f) as f32, unlit: false });
+                out.push(Draw { mesh, model: Mat4::IDENTITY, depth: (cur - f) as f32, unlit: false, flash: false });
             }
         }
-        let lit = |mesh, model| Draw { mesh, model, depth: 0.0, unlit: false };
-        let unlit = |mesh, model| Draw { mesh, model, depth: 0.0, unlit: true };
+        let lit = |mesh, model| Draw { mesh, model, depth: 0.0, unlit: false, flash: false };
+        let unlit = |mesh, model| Draw { mesh, model, depth: 0.0, unlit: true, flash: false };
+        let flashed = |mesh, model, hit_t: f32| Draw { mesh, model, depth: 0.0, unlit: false, flash: hit_t > 0.0 };
+        // a flat bar on the ground plane at `at`, pointing along `dir`
+        let bar = |mesh, at: Vec3, dir: Vec2, len: f32, width: f32| {
+            unlit(mesh, Mat4::from_scale_rotation_translation(Vec3::new(width, 1.0, len), face(dir), at))
+        };
         let shadow = |out: &mut Vec<Draw>, pos: Vec3, r: f32| {
             if let Some(g) = self.level.ground_below(pos.xz(), pos.y) {
                 let at = Vec3::new(pos.x, g + SHADOW_LIFT, pos.z);
@@ -592,9 +646,24 @@ impl Game {
         models::player_arms(&pin, &mut pose);
         let root = Mat4::from_rotation_translation(face(p.facing), p.pos);
         for (part, w) in m.player.iter().zip(models::rig_world(&m.player, root, &pose)) {
-            out.push(lit(part.mesh, w));
+            out.push(flashed(part.mesh, w, p.hit_t));
         }
         shadow(&mut out, p.pos, PLAYER_RADIUS * 1.2);
+        if !p.airborne {
+            let amount = p.move_dir.length();
+            if amount > 0.0 {
+                let dir = p.move_dir / amount;
+                let at = p.pos + Vec3::new(dir.x, 0.0, dir.y) * PLAYER_RADIUS + Vec3::Y * SHADOW_LIFT * 2.0;
+                let mesh = if amount >= 0.99 { m.bars[1] } else { m.bars[0] };
+                out.push(bar(mesh, at, dir, amount * MOVE_MARK_LEN, MOVE_MARK_WIDTH));
+            }
+            if p.aim_amount > 0.0 {
+                let hand = p.pos.xz() + p.facing * 0.4;
+                let at = Vec3::new(hand.x, p.pos.y + BLASTER_HEIGHT, hand.y);
+                let mesh = if p.firing { m.bars[3] } else { m.bars[2] };
+                out.push(bar(mesh, at, p.facing, p.aim_amount * AIM_LINE_LEN, AIM_LINE_WIDTH));
+            }
+        }
 
         for e in self.enemies.iter().filter(|e| self.level.floor_of(e.pos.y) == cur) {
             let (rig, is_drone) = match e.kind {
@@ -612,7 +681,7 @@ impl Game {
             let pose = models::pose(rig.len(), is_drone, &pin);
             let root = Mat4::from_rotation_translation(face(e.facing), e.pos);
             for (part, w) in rig.iter().zip(models::rig_world(rig, root, &pose)) {
-                out.push(lit(part.mesh, w));
+                out.push(flashed(part.mesh, w, e.hit_t));
             }
             shadow(&mut out, e.pos, enemy_radius(e.kind) * 1.2);
         }
@@ -628,6 +697,9 @@ impl Game {
         for &(at, age) in &self.explosions {
             let r = BOMB_BLAST_RADIUS * (0.3 + 0.7 * age / EXPLOSION_SECS);
             out.push(unlit(m.explosion, Mat4::from_scale_rotation_translation(Vec3::splat(r), Quat::IDENTITY, at)));
+        }
+        for &(at, _, _, _) in &self.debris {
+            out.push(lit(m.debris, Mat4::from_translation(at)));
         }
         for &(kind, at) in self.pickups.iter().filter(|(_, b)| self.level.floor_of(b.y) == cur) {
             let mesh = match kind {

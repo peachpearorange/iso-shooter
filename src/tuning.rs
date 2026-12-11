@@ -127,5 +127,17 @@ pub const BUTTON_TEXT_SCALE: i32 = 2; // button labels drawn at this many pixels
 pub const STICK_KNOB_RADIUS: f32 = 8.0;
 pub const WHEEL_RADIUS: f32 = 50.0;
 
+// Feedback visuals
+pub const MOVE_MARK_LEN: f32 = 0.6; // floor bar at full walk speed, starting at the player's edge
+pub const MOVE_MARK_WIDTH: f32 = 0.08;
+pub const AIM_LINE_LEN: f32 = 2.0; // at a full aim-stick throw
+pub const AIM_LINE_WIDTH: f32 = 0.04;
+pub const HIT_FLASH_SECS: f32 = 0.1; // a hit player or enemy is drawn white this long
+pub const DEBRIS_COUNT: usize = 8; // chunks flung from a broken crate
+pub const DEBRIS_SIZE: f32 = 0.22;
+pub const DEBRIS_SPEED: f32 = 2.5;
+pub const DEBRIS_UP: f32 = 3.0;
+pub const DEBRIS_SECS: f32 = 0.6;
+
 // Shadows
 pub const SHADOW_LIFT: f32 = 0.02;

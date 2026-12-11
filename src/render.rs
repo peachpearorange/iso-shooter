@@ -273,7 +273,7 @@ impl Renderer {
         let data: Vec<DrawData> = draws
             .iter()
             .take(MAX_DRAWS as usize)
-            .map(|d| DrawData { model: d.model.to_cols_array_2d(), params: [d.depth, d.unlit as u32 as f32, 0.0, 0.0] })
+            .map(|d| DrawData { model: d.model.to_cols_array_2d(), params: [d.depth, d.unlit as u32 as f32, d.flash as u32 as f32, 0.0] })
             .collect();
         self.queue.write_buffer(&self.draws, 0, bytemuck::cast_slice(&data));
 

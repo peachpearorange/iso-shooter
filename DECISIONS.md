@@ -102,3 +102,9 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - The level is compiled into the binary so no asset loading is needed on the phone.
 - The GPU surface is rebuilt each time the app resumes.
 - CI signs the release APK with one keystore stored in repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`), so every build installs over the last.
+
+## Feedback visuals
+- Move mark: a flat bar on the floor from the player's edge in the walk direction, length 0.6 × stick amount; orange while partial, green at full speed (desktop keys are always full).
+- Aim line: a thin bar from the weapon hand along the facing, length 2 × aim-stick amount; white, red while firing (thumb at the edge, or LMB held). Desktop always shows it at full length.
+- Hit flash: a player or enemy taking damage is drawn pure white for 0.1 s (shader mix to white).
+- Crate break: 8 wood cubes (0.22) fly out and up, land on the floor and vanish after 0.6 s.

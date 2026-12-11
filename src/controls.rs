@@ -90,10 +90,12 @@ impl Touches {
         self.stick(|r| matches!(r, Role::Move)).map_or(Vec2::ZERO, |v| v / STICK_RADIUS)
     }
 
-    /// Aim direction (screen axes, y down) and whether the thumb is at the edge.
-    pub fn aim(&self) -> (Vec2, bool) {
-        self.stick(|r| matches!(r, Role::Aim))
-            .map_or((Vec2::ZERO, false), |v| (v.normalize_or_zero(), v.length() >= STICK_RADIUS - 0.01))
+    /// Aim direction (screen axes, y down), how far the stick is pushed
+    /// (0..1), and whether the thumb is at the edge.
+    pub fn aim(&self) -> (Vec2, f32, bool) {
+        self.stick(|r| matches!(r, Role::Aim)).map_or((Vec2::ZERO, 0.0, false), |v| {
+            (v.normalize_or_zero(), v.length() / STICK_RADIUS, v.length() >= STICK_RADIUS - 0.01)
+        })
     }
 
     /// Active sticks as (origin, knob) for drawing.

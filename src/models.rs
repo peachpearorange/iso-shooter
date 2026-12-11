@@ -70,6 +70,10 @@ pub struct Models {
     pub bomb: MeshId,
     pub explosion: MeshId,
     pub shadow: MeshId,
+    /// Flat 1x1 bars on the ground plane, running from z = 0 to 1:
+    /// [move mark, move mark at full speed, aim line, aim line firing].
+    pub bars: [MeshId; 4],
+    pub debris: MeshId,
 }
 
 // Part indices used by the pose functions.
@@ -161,6 +165,13 @@ pub fn build(level: &Level, store: &mut MeshStore) -> Models {
         bomb: store.build(|m| m.sphere(Vec3::ZERO, BOMB_RADIUS, 3, 6, pal::BOMB)),
         explosion: store.build(|m| m.sphere(Vec3::ZERO, 1.0, 4, 8, pal::EXPLOSION)),
         shadow: store.build(|m| m.disc(1.0, 10, pal::SHADOW)),
+        bars: [pal::MOVE_MARK, pal::MOVE_MARK_FULL, pal::AIM_LINE, pal::AIM_LINE_FIRE].map(|c| {
+            store.build(|m| {
+                let v = |x, z| Vec3::new(x, 0.0, z);
+                m.quad([v(-0.5, 0.0), v(0.5, 0.0), v(0.5, 1.0), v(-0.5, 1.0)], Vec3::Y, Look(c, Pattern::Flat))
+            })
+        }),
+        debris: store.build(|m| m.block(Vec3::ZERO, Vec3::splat(DEBRIS_SIZE), pal::WOOD)),
     }
 }
 
