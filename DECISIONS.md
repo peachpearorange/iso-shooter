@@ -84,8 +84,7 @@ One line each. Numbers live in `src/tuning.rs`, colours in `src/palette.rs`.
 - Left half: floating move stick (origin where the thumb lands); any displacement moves at full speed.
 - Right half: floating aim stick; facing follows it, and once the thumb reaches the stick's edge (40 low-res px) the weapon fires at its normal rate.
 - A stick-aimed bomb lands 5 units away in the aim direction.
-- Touch buttons are 40 low-res px squares with labels drawn at 2x; HIT and DASH sit at the bottom right, WPN top right, camera turns top centre.
-- Buttons: `<` and `>` rotate the camera (top centre); WPN, HIT (wrench), DASH on the right edge.
+- Buttons (40 low-res px squares, labels drawn at 2x): `<` and `>` rotate the camera (top centre); WPN at the top right; HIT (wrench) and DASH at the bottom right.
 
 ## Enemies
 - Perception: same floor and within 12 units; no line-of-sight test.
